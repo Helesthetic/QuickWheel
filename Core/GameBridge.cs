@@ -2,11 +2,22 @@ using System.Text;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.System.String;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using Lumina.Excel.Sheets;
 
 namespace QuickWheel.Core;
+
+public enum AetheryteHouseKind
+{
+    None = 0,
+    PrivateHouse = 1,
+    FcHouse = 2,
+    Apartment = 3,
+    SharedHouse = 4,
+}
 
 public readonly record struct AetheryteSnapshot(
     uint AetheryteId,
@@ -15,12 +26,12 @@ public readonly record struct AetheryteSnapshot(
     string ZoneName,
     uint GilCost,
     bool IsFavourite,
-    bool IsHousing,
-    bool IsApartment,
-    bool IsSharedHouse,
+    bool IsFree,
+    AetheryteHouseKind HouseKind,
     byte Ward,
     byte Plot)
 {
+    public bool IsHousing => HouseKind != AetheryteHouseKind.None;
     public string TargetKey => $"{AetheryteId}:{SubIndex}";
     public string CostText => GilCost == 0 ? "Free" : $"{GilCost} Gil";
 }
@@ -28,7 +39,7 @@ public readonly record struct AetheryteSnapshot(
 /// <summary>
 /// Safe wrapper around FFXIV native UI & game services:
 /// - Executing native FFXIV game commands (/gpose, /visor, /cpose, /hud, emotes)
-/// - Native Auto Teleport via IAetheryteList & Telepo.Instance()->Teleport(...)
+/// - Native Auto Teleport via Telepo (supporting Cities, Private House, FC House, Shared House, Apartment)
 /// - Detecting active native FFXIV chat / text input focus
 /// - Playing subtle native FFXIV UI sound effects
 /// </summary>
@@ -44,6 +55,7 @@ public sealed class GameBridge
     private readonly IClientState _clientState;
     private readonly ICondition _condition;
     private readonly IAetheryteList _aetheryteList;
+    private readonly IDataManager _dataManager;
     private readonly IFramework _framework;
     private readonly IChatGui _chatGui;
     private readonly IPluginLog _log;
@@ -57,6 +69,7 @@ public sealed class GameBridge
         IClientState clientState,
         ICondition condition,
         IAetheryteList aetheryteList,
+        IDataManager dataManager,
         IFramework framework,
         IChatGui chatGui,
         IPluginLog log)
@@ -65,6 +78,7 @@ public sealed class GameBridge
         _clientState = clientState;
         _condition = condition;
         _aetheryteList = aetheryteList;
+        _dataManager = dataManager;
         _framework = framework;
         _chatGui = chatGui;
         _log = log;
@@ -93,6 +107,10 @@ public sealed class GameBridge
         return uint.TryParse(trimmed, out aetheryteId) && aetheryteId > 0;
     }
 
+    private static bool IsHousingAetheryteId(uint id) => id is 56 or 57 or 58 or 59 or 60 or 61 or 96 or 97 or 164 or 165;
+
+    private static bool IsApartmentAetheryteId(uint id) => id is 59 or 60 or 61 or 97 or 165;
+
     public void RefreshAetherytes(bool force = false)
     {
         var now = DateTime.UtcNow;
@@ -108,56 +126,26 @@ public sealed class GameBridge
 
         try
         {
-            foreach (var entry in _aetheryteList)
-            {
-                if (entry.AetheryteId == 0)
-                    continue;
+            var aethSheet = _dataManager.GetExcelSheet<Aetheryte>();
+            var terrSheet = _dataManager.GetExcelSheet<TerritoryType>();
 
-                var aethRow = entry.AetheryteData.ValueNullable;
-                string placeName = aethRow?.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
-                string zoneName = aethRow?.Territory.ValueNullable?.PlaceNameZone.ValueNullable?.Name.ExtractText() ?? string.Empty;
+            if (!TryPopulateFromTelepo(aethSheet, terrSheet))
+                PopulateFromDalamudFallback(aethSheet, terrSheet);
 
-                if (string.IsNullOrWhiteSpace(placeName))
-                    placeName = $"Aetheryte #{entry.AetheryteId}";
-
-                bool isHousing = entry.IsApartment || entry.IsSharedHouse || entry.Ward > 0;
-                string displayName;
-                if (entry.IsApartment)
-                    displayName = entry.Ward > 0 ? $"Apartment · {placeName} W{entry.Ward}" : $"Apartment · {placeName}";
-                else if (entry.IsSharedHouse)
-                    displayName = $"Shared House · {placeName} W{entry.Ward} P{entry.Plot}";
-                else if (entry.Ward > 0 && entry.Plot > 0)
-                    displayName = $"Estate · {placeName} W{entry.Ward} P{entry.Plot}";
-                else
-                    displayName = placeName;
-
-                var snap = new AetheryteSnapshot(
-                    entry.AetheryteId,
-                    entry.SubIndex,
-                    displayName,
-                    zoneName,
-                    entry.GilCost,
-                    entry.IsFavourite,
-                    isHousing,
-                    entry.IsApartment,
-                    entry.IsSharedHouse,
-                    entry.Ward,
-                    entry.Plot);
-
-                ulong key = MakeAetheryteKey(entry.AetheryteId, entry.SubIndex);
-                if (_aetheryteMap.TryAdd(key, snap))
-                    _sortedAetherytes.Add(snap);
-            }
-
-            // Sort: Housing first, then Favorites, then Free, then Alphabetical
+            // Sort: Private House -> FC House -> Apartment -> Shared House -> Favorites -> Free -> Alphabetical
             _sortedAetherytes.Sort((a, b) =>
             {
-                int houseCmp = b.IsHousing.CompareTo(a.IsHousing);
+                int housePriorityA = GetHouseSortPriority(a.HouseKind);
+                int housePriorityB = GetHouseSortPriority(b.HouseKind);
+                int houseCmp = housePriorityA.CompareTo(housePriorityB);
                 if (houseCmp != 0) return houseCmp;
+
                 int favCmp = b.IsFavourite.CompareTo(a.IsFavourite);
                 if (favCmp != 0) return favCmp;
-                int freeCmp = (b.GilCost == 0).CompareTo(a.GilCost == 0);
+
+                int freeCmp = (b.IsFree || b.GilCost == 0).CompareTo(a.IsFree || a.GilCost == 0);
                 if (freeCmp != 0) return freeCmp;
+
                 return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
             });
         }
@@ -166,6 +154,204 @@ public sealed class GameBridge
             _log.Warning(ex, "QuickWheel: Failed to enumerate unlocked Aetherytes.");
         }
     }
+
+    private static int GetHouseSortPriority(AetheryteHouseKind kind) => kind switch
+    {
+        AetheryteHouseKind.PrivateHouse => 0,
+        AetheryteHouseKind.FcHouse      => 1,
+        AetheryteHouseKind.Apartment    => 2,
+        AetheryteHouseKind.SharedHouse  => 3,
+        _ => 10,
+    };
+
+    private unsafe bool TryPopulateFromTelepo(
+        Lumina.Excel.ExcelSheet<Aetheryte>? aethSheet,
+        Lumina.Excel.ExcelSheet<TerritoryType>? terrSheet)
+    {
+        var telepo = Telepo.Instance();
+        if (telepo == null)
+            return false;
+
+        // Refresh FFXIV's native teleport list so Private House, FC House, & Apartments are always up-to-date
+        telepo->UpdateAetheryteList();
+        var list = telepo->TeleportList;
+        if (list.Count == 0)
+            return false;
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            var info = list[i];
+            if (info.AetheryteId == 0)
+                continue;
+
+            bool isHousing = info.HouseId.Id != 0 ||
+                             info.IsApartment ||
+                             info.IsSharedHouse ||
+                             info.Ward > 0 ||
+                             IsHousingAetheryteId(info.AetheryteId);
+
+            AetheryteHouseKind houseKind = AetheryteHouseKind.None;
+            if (isHousing)
+            {
+                if (info.IsApartment || IsApartmentAetheryteId(info.AetheryteId) ||
+                    info.EstateType is EstateType.ApartmentBuilding or EstateType.ApartmentRoom)
+                {
+                    houseKind = AetheryteHouseKind.Apartment;
+                }
+                else if (info.IsSharedHouse || info.EstateType == EstateType.SharedEstate)
+                {
+                    houseKind = AetheryteHouseKind.SharedHouse;
+                }
+                else if (info.EstateType == EstateType.PersonalEstate || info.SubIndex == 1)
+                {
+                    houseKind = AetheryteHouseKind.PrivateHouse;
+                }
+                else
+                {
+                    houseKind = AetheryteHouseKind.FcHouse;
+                }
+            }
+
+            byte ward = info.Ward > 0 ? info.Ward : (info.HouseId.Id != 0 ? (byte)(info.HouseId.WardIndex + 1) : (byte)0);
+            byte plot = info.Plot > 0 ? info.Plot : (info.HouseId.Id != 0 ? (byte)(info.HouseId.PlotIndex + 1) : (byte)0);
+
+            AddAetheryteEntry(
+                aethSheet,
+                terrSheet,
+                info.AetheryteId,
+                info.SubIndex,
+                info.TerritoryId,
+                info.GilCost,
+                info.IsFavourite,
+                info.IsFreeAetheryte,
+                houseKind,
+                ward,
+                plot);
+        }
+
+        return _sortedAetherytes.Count > 0;
+    }
+
+    private void PopulateFromDalamudFallback(
+        Lumina.Excel.ExcelSheet<Aetheryte>? aethSheet,
+        Lumina.Excel.ExcelSheet<TerritoryType>? terrSheet)
+    {
+        foreach (var entry in _aetheryteList)
+        {
+            if (entry.AetheryteId == 0)
+                continue;
+
+            bool isHousing = entry.IsApartment || entry.IsSharedHouse || entry.Ward > 0 || IsHousingAetheryteId(entry.AetheryteId);
+            AetheryteHouseKind houseKind = AetheryteHouseKind.None;
+            if (isHousing)
+            {
+                if (entry.IsApartment || IsApartmentAetheryteId(entry.AetheryteId))
+                    houseKind = AetheryteHouseKind.Apartment;
+                else if (entry.IsSharedHouse)
+                    houseKind = AetheryteHouseKind.SharedHouse;
+                else if (entry.SubIndex == 1)
+                    houseKind = AetheryteHouseKind.PrivateHouse;
+                else
+                    houseKind = AetheryteHouseKind.FcHouse;
+            }
+
+            AddAetheryteEntry(
+                aethSheet,
+                terrSheet,
+                entry.AetheryteId,
+                entry.SubIndex,
+                (ushort)entry.TerritoryId,
+                entry.GilCost,
+                entry.IsFavourite,
+                entry.GilCost == 0,
+                houseKind,
+                entry.Ward,
+                entry.Plot);
+        }
+    }
+
+    private void AddAetheryteEntry(
+        Lumina.Excel.ExcelSheet<Aetheryte>? aethSheet,
+        Lumina.Excel.ExcelSheet<TerritoryType>? terrSheet,
+        uint aetheryteId,
+        byte subIndex,
+        ushort territoryId,
+        uint gilCost,
+        bool isFavourite,
+        bool isFree,
+        AetheryteHouseKind houseKind,
+        byte ward,
+        byte plot)
+    {
+        string placeName = string.Empty;
+        string zoneName = string.Empty;
+        string districtName = string.Empty;
+
+        if (aethSheet != null && aethSheet.TryGetRow(aetheryteId, out var aethRow))
+        {
+            placeName = aethRow.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
+            var aethTerr = aethRow.Territory.ValueNullable;
+            districtName = aethTerr?.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
+            zoneName = aethTerr?.PlaceNameZone.ValueNullable?.Name.ExtractText() ?? string.Empty;
+        }
+
+        if (string.IsNullOrWhiteSpace(districtName) && territoryId > 0 && terrSheet != null && terrSheet.TryGetRow(territoryId, out var terrRow))
+        {
+            districtName = terrRow.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(zoneName))
+                zoneName = terrRow.PlaceNameZone.ValueNullable?.Name.ExtractText() ?? string.Empty;
+        }
+
+        if (string.IsNullOrWhiteSpace(districtName))
+            districtName = GuessHousingDistrict(aetheryteId);
+
+        string displayName;
+        if (houseKind != AetheryteHouseKind.None)
+        {
+            string loc = !string.IsNullOrWhiteSpace(districtName) ? districtName : placeName;
+            string wp = (ward > 0 && plot > 0) ? $" W{ward} P{plot}" : (ward > 0 ? $" W{ward}" : string.Empty);
+            displayName = houseKind switch
+            {
+                AetheryteHouseKind.PrivateHouse => $"Private House · {loc}{wp}",
+                AetheryteHouseKind.FcHouse      => $"FC House · {loc}{wp}",
+                AetheryteHouseKind.Apartment    => $"Apartment · {loc}{(ward > 0 ? $" W{ward}" : string.Empty)}",
+                AetheryteHouseKind.SharedHouse  => $"Shared House · {loc}{wp}",
+                _ => loc,
+            };
+        }
+        else
+        {
+            displayName = !string.IsNullOrWhiteSpace(placeName)
+                ? placeName
+                : (!string.IsNullOrWhiteSpace(districtName) ? districtName : $"Aetheryte #{aetheryteId}");
+        }
+
+        var snap = new AetheryteSnapshot(
+            aetheryteId,
+            subIndex,
+            displayName,
+            zoneName,
+            gilCost,
+            isFavourite,
+            isFree,
+            houseKind,
+            ward,
+            plot);
+
+        ulong key = MakeAetheryteKey(aetheryteId, subIndex);
+        if (_aetheryteMap.TryAdd(key, snap))
+            _sortedAetherytes.Add(snap);
+    }
+
+    private static string GuessHousingDistrict(uint aetheryteId) => aetheryteId switch
+    {
+        56 or 59   => "Mist",
+        57 or 60   => "The Lavender Beds",
+        58 or 61   => "The Goblet",
+        96 or 97   => "Shirogane",
+        164 or 165 => "Empyreum",
+        _ => "Residential District",
+    };
 
     public IReadOnlyList<AetheryteSnapshot> GetUnlockedAetherytes(bool forceRefresh = false)
     {
@@ -179,7 +365,7 @@ public sealed class GameBridge
     }
 
     /// <summary>
-    /// Casts native Teleport to the specified unlocked Aetheryte on the main framework tick.
+    /// Casts native Teleport to the specified unlocked Aetheryte/Estate on the main framework tick.
     /// </summary>
     public void ExecuteTeleport(uint aetheryteId, byte subIndex, string label)
     {
@@ -218,24 +404,13 @@ public sealed class GameBridge
                     return;
                 }
 
-                bool unlocked = false;
-                foreach (var entry in _aetheryteList)
+                if (!TryTeleportViaTelepoUnsafe(aetheryteId, subIndex, out bool foundInList))
                 {
-                    if (entry.AetheryteId == aetheryteId && entry.SubIndex == subIndex)
-                    {
-                        unlocked = true;
-                        break;
-                    }
+                    if (!foundInList)
+                        _chatGui.PrintError($"[QuickWheel] Aetheryte \"{label}\" belum terbuka pada karakter ini.");
+                    else
+                        _chatGui.PrintError($"[QuickWheel] Gagal memulai Teleport ke \"{label}\".");
                 }
-
-                if (!unlocked)
-                {
-                    _chatGui.PrintError($"[QuickWheel] Aetheryte \"{label}\" belum terbuka pada karakter ini.");
-                    return;
-                }
-
-                if (!ExecuteTeleportUnsafe(aetheryteId, subIndex))
-                    _chatGui.PrintError($"[QuickWheel] Gagal memulai Teleport ke \"{label}\".");
             }
             catch (Exception ex)
             {
@@ -245,10 +420,25 @@ public sealed class GameBridge
         });
     }
 
-    private static unsafe bool ExecuteTeleportUnsafe(uint aetheryteId, byte subIndex)
+    private static unsafe bool TryTeleportViaTelepoUnsafe(uint aetheryteId, byte subIndex, out bool foundInList)
     {
+        foundInList = false;
         var telepo = Telepo.Instance();
         if (telepo == null)
+            return false;
+
+        telepo->UpdateAetheryteList();
+        var list = telepo->TeleportList;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].AetheryteId == aetheryteId && list[i].SubIndex == subIndex)
+            {
+                foundInList = true;
+                break;
+            }
+        }
+
+        if (!foundInList)
             return false;
 
         return telepo->Teleport(aetheryteId, subIndex);

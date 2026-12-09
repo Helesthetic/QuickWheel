@@ -745,7 +745,14 @@ public sealed class SettingsWindow
                     !a.ZoneName.Contains(_aetheryteSearch, StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                string tag = a.IsHousing ? "[Home]" : (a.IsFavourite ? "[Fav]" : (a.GilCost == 0 ? "[Free]" : "     "));
+                string tag = a.HouseKind switch
+                {
+                    AetheryteHouseKind.PrivateHouse => "[My House]",
+                    AetheryteHouseKind.FcHouse      => "[FC House]",
+                    AetheryteHouseKind.Apartment    => "[Apt]",
+                    AetheryteHouseKind.SharedHouse  => "[Shared]",
+                    _ => a.IsFavourite ? "[Fav]" : ((a.IsFree || a.GilCost == 0) ? "[Free]" : "     "),
+                };
                 string zone = string.IsNullOrWhiteSpace(a.ZoneName) ? string.Empty : $"  ({a.ZoneName})";
                 string row = $"{tag} {a.DisplayName}{zone}  —  {a.CostText}";
 
@@ -811,14 +818,18 @@ public sealed class SettingsWindow
 
     private static string ShortenAetheryteLabel(AetheryteSnapshot a)
     {
-        if (a.IsApartment) return "Apartment";
-        if (a.IsSharedHouse) return "Shared House";
-        if (a.IsHousing) return $"Estate W{a.Ward}";
-        if (a.DisplayName.StartsWith("Limsa Lominsa", StringComparison.OrdinalIgnoreCase)) return "Limsa";
-        if (a.DisplayName.StartsWith("New Gridania", StringComparison.OrdinalIgnoreCase)) return "Gridania";
-        if (a.DisplayName.StartsWith("Ul'dah", StringComparison.OrdinalIgnoreCase)) return "Ul'dah";
-        if (a.DisplayName.StartsWith("The Gold Saucer", StringComparison.OrdinalIgnoreCase)) return "Gold Saucer";
-        return a.DisplayName;
+        return a.HouseKind switch
+        {
+            AetheryteHouseKind.PrivateHouse => "My House",
+            AetheryteHouseKind.FcHouse      => "FC House",
+            AetheryteHouseKind.Apartment    => "Apartment",
+            AetheryteHouseKind.SharedHouse  => "Shared House",
+            _ when a.DisplayName.StartsWith("Limsa Lominsa", StringComparison.OrdinalIgnoreCase)   => "Limsa",
+            _ when a.DisplayName.StartsWith("New Gridania", StringComparison.OrdinalIgnoreCase)    => "Gridania",
+            _ when a.DisplayName.StartsWith("Ul'dah", StringComparison.OrdinalIgnoreCase)          => "Ul'dah",
+            _ when a.DisplayName.StartsWith("The Gold Saucer", StringComparison.OrdinalIgnoreCase) => "Gold Saucer",
+            _ => a.DisplayName,
+        };
     }
 
     private void DrawComboEditor(WheelSlot slot)
