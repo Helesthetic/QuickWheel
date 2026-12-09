@@ -377,7 +377,7 @@ public sealed class SettingsWindow
     private void DrawTeleportAtlasEditor(WheelPage page, float availH)
     {
         var allRegions = _invoker.GameBridge.GetTeleportRegions(page.AtlasNewestFirst);
-        int totalSubPages = WheelOverlay.BuildAtlasVisiblePage(allRegions, ref _previewAtlasSubPage, _previewAtlasRegions);
+        int totalSubPages = WheelOverlay.BuildAtlasVisiblePage(allRegions, _config.AtlasFriends, ref _previewAtlasSubPage, _previewAtlasRegions);
 
         if (_previewAtlasRegions.Count == 0)
             _previewAtlasRegionIdx = -1;
@@ -497,6 +497,57 @@ public sealed class SettingsWindow
             ImGui.Spacing();
             ImGui.Separator();
             ImGui.Spacing();
+
+            // Friend Estates Outer Ring Manager
+            ImGui.TextColored(new Vector4(0.98f, 0.56f, 0.72f, 1.00f), $"Friend Estates Outer Ring ({_config.AtlasFriends.Count}/12)");
+            ImGui.SameLine(0f, 12f);
+            ImGui.BeginDisabled(_config.AtlasFriends.Count >= 12);
+            if (ImGui.SmallButton("+ Add Friend..."))
+            {
+                _friendSearch = string.Empty;
+                _invoker.GameBridge.GetFriends(requestIfEmpty: true);
+                ImGui.OpenPopup("##AtlasFriendPickerPopup");
+            }
+            ImGui.EndDisabled();
+
+            DrawAtlasFriendPickerPopup();
+
+            if (_config.AtlasFriends.Count == 0)
+            {
+                ImGui.TextColored(WheelTheme.MutedText, "Belum ada teman ditambahkan. Klik '+ Add Friend...' agar sektor 'Friends' muncul di Inner Ring Atlas.");
+            }
+            else
+            {
+                int removeFriendIdx = -1;
+                for (int i = 0; i < _config.AtlasFriends.Count; i++)
+                {
+                    var fr = _config.AtlasFriends[i];
+                    ImGui.PushID(i);
+                    string lbl = fr.Label;
+                    ImGui.SetNextItemWidth(160f);
+                    if (ImGui.InputText("##atlasFrLabel", ref lbl, 32))
+                    {
+                        fr.Label = lbl;
+                        _saveConfig();
+                    }
+                    ImGui.SameLine();
+                    ImGui.TextColored(WheelTheme.MutedText, fr.Name);
+                    ImGui.SameLine(ImGui.GetContentRegionAvail().X + ImGui.GetCursorPosX() - 26f);
+                    if (ImGui.SmallButton("X"))
+                        removeFriendIdx = i;
+                    ImGui.PopID();
+                }
+
+                if (removeFriendIdx >= 0 && removeFriendIdx < _config.AtlasFriends.Count)
+                {
+                    _config.AtlasFriends.RemoveAt(removeFriendIdx);
+                    _saveConfig();
+                }
+            }
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
             ImGui.TextColored(WheelTheme.MutedText, $"Detected Regions ({allRegions.Count}):");
 
             ImGui.BeginChild("##AtlasRegionList", new Vector2(0f, 0f), false);
@@ -514,6 +565,71 @@ public sealed class SettingsWindow
             ImGui.EndChild();
         }
         ImGui.EndChild();
+    }
+
+    private void DrawAtlasFriendPickerPopup()
+    {
+        ImGui.SetNextWindowSize(new Vector2(460f, 380f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup("##AtlasFriendPickerPopup"))
+            return;
+
+        ImGui.TextColored(new Vector4(0.98f, 0.56f, 0.72f, 1.00f), "Add Friend to Teleport Atlas (Outer Ring)");
+        ImGui.SameLine(ImGui.GetContentRegionAvail().X - 66f);
+        if (ImGui.SmallButton("Refresh"))
+            _invoker.GameBridge.GetFriends(requestIfEmpty: true);
+
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputTextWithHint("##atlasFrSearch", "Cari nama teman atau tag FC...", ref _friendSearch, 64);
+        ImGui.Separator();
+
+        ImGui.BeginChild("##atlasFrList", new Vector2(0f, -32f), false);
+        var friends = _invoker.GameBridge.GetFriends(requestIfEmpty: false);
+        if (friends.Count == 0)
+        {
+            ImGui.TextWrapped("Daftar Friend List belum termuat. Buka jendela Friend List di game (tombol 'O') sekali lalu klik 'Refresh'.");
+        }
+        else
+        {
+            foreach (var f in friends)
+            {
+                if (!string.IsNullOrWhiteSpace(_friendSearch) &&
+                    !f.Name.Contains(_friendSearch, StringComparison.OrdinalIgnoreCase) &&
+                    !f.FcTag.Contains(_friendSearch, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                bool alreadyAdded = _config.AtlasFriends.Any(x => x.ContentId == f.ContentId);
+                string fcPart = string.IsNullOrWhiteSpace(f.FcTag) ? string.Empty : $" «{f.FcTag}»";
+                string srvTag = f.IsOtherServer ? " [Cross-World]" : string.Empty;
+                string addedTag = alreadyAdded ? " [Added]" : string.Empty;
+                string row = $"{f.Name}{fcPart}{srvTag}{addedTag}";
+
+                if (alreadyAdded || f.IsOtherServer)
+                    ImGui.PushStyleColor(ImGuiCol.Text, WheelTheme.MutedText);
+
+                ImGui.BeginDisabled(alreadyAdded || _config.AtlasFriends.Count >= 12);
+                if (ImGui.Selectable($"{row}##atlas_pick_fr_{f.ContentId}"))
+                {
+                    int sp = f.Name.IndexOf(' ');
+                    _config.AtlasFriends.Add(new AtlasFriendEntry
+                    {
+                        ContentId = f.ContentId,
+                        Name = f.Name,
+                        Label = sp > 0 ? f.Name[..sp] : f.Name,
+                    });
+                    _saveConfig();
+                }
+                ImGui.EndDisabled();
+
+                if (alreadyAdded || f.IsOtherServer)
+                    ImGui.PopStyleColor();
+            }
+        }
+        ImGui.EndChild();
+
+        if (ImGui.Button("Done", new Vector2(-1f, 0f)))
+            ImGui.CloseCurrentPopup();
+
+        ImGui.EndPopup();
     }
 
     private void CreateTeleportAtlasRing()

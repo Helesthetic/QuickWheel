@@ -178,22 +178,36 @@ public sealed class WheelOverlay
         if (page is { IsTeleportAtlas: true })
         {
             int regIdx = _atlasLockedRegionIdx;
-            int aethIdx = _atlasHoveredAethIdx;
-            AetheryteSnapshot? chosen = null;
+            int itemIdx = _atlasHoveredAethIdx;
+            AetheryteSnapshot? chosenAeth = null;
+            AtlasFriendEntry? chosenFriend = null;
 
             if (regIdx >= 0 && regIdx < _atlasVisibleRegions.Count)
             {
                 var reg = _atlasVisibleRegions[regIdx];
-                if (aethIdx >= 0 && aethIdx < reg.Aetherytes.Count)
-                    chosen = reg.Aetherytes[aethIdx];
+                if (reg.IsFriendsGroup)
+                {
+                    if (itemIdx >= 0 && itemIdx < reg.Friends.Count)
+                        chosenFriend = reg.Friends[itemIdx];
+                }
+                else if (itemIdx >= 0 && itemIdx < reg.Aetherytes.Count)
+                {
+                    chosenAeth = reg.Aetherytes[itemIdx];
+                }
             }
 
             Close();
 
-            if (chosen.HasValue)
+            if (chosenFriend != null)
             {
                 _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
-                _invoker.GameBridge.ExecuteTeleport(chosen.Value.AetheryteId, chosen.Value.SubIndex, chosen.Value.DisplayName);
+                string label = string.IsNullOrWhiteSpace(chosenFriend.Label) ? chosenFriend.Name : chosenFriend.Label;
+                _invoker.GameBridge.ExecuteFriendEstateTeleport(chosenFriend.ContentId, label);
+            }
+            else if (chosenAeth.HasValue)
+            {
+                _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
+                _invoker.GameBridge.ExecuteTeleport(chosenAeth.Value.AetheryteId, chosenAeth.Value.SubIndex, chosenAeth.Value.DisplayName);
             }
             else
             {
@@ -909,7 +923,7 @@ public sealed class WheelOverlay
         Action saveConfig)
     {
         var allRegions = _invoker.GameBridge.GetTeleportRegions(page.AtlasNewestFirst);
-        int totalSubPages = BuildAtlasVisiblePage(allRegions, ref _atlasSubPage, _atlasVisibleRegions);
+        int totalSubPages = BuildAtlasVisiblePage(allRegions, config.AtlasFriends, ref _atlasSubPage, _atlasVisibleRegions);
 
         var io = ImGui.GetIO();
         Vector2 mouse = io.MousePos;
@@ -1008,7 +1022,7 @@ public sealed class WheelOverlay
                 if (_atlasLockedRegionIdx >= 0 && _atlasLockedRegionIdx < _atlasVisibleRegions.Count)
                 {
                     var lockedReg = _atlasVisibleRegions[_atlasLockedRegionIdx];
-                    _atlasHoveredAethIdx = HitTestSlice(_center, mouse, innerSwitchThreshold, lockedReg.Aetherytes.Count);
+                    _atlasHoveredAethIdx = HitTestSlice(_center, mouse, innerSwitchThreshold, lockedReg.ItemCount);
                     if (_atlasHoveredAethIdx != _atlasPrevHoveredAethIdx)
                     {
                         if (_atlasHoveredAethIdx >= 0)
@@ -1098,12 +1112,23 @@ public sealed class WheelOverlay
                 if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
                 {
                     if (_atlasLockedRegionIdx >= 0 && _atlasLockedRegionIdx < _atlasVisibleRegions.Count &&
-                        _atlasHoveredAethIdx >= 0 && _atlasHoveredAethIdx < _atlasVisibleRegions[_atlasLockedRegionIdx].Aetherytes.Count)
+                        _atlasHoveredAethIdx >= 0 && _atlasHoveredAethIdx < _atlasVisibleRegions[_atlasLockedRegionIdx].ItemCount)
                     {
-                        var chosen = _atlasVisibleRegions[_atlasLockedRegionIdx].Aetherytes[_atlasHoveredAethIdx];
+                        var lockedReg = _atlasVisibleRegions[_atlasLockedRegionIdx];
                         _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
-                        Close();
-                        _invoker.GameBridge.ExecuteTeleport(chosen.AetheryteId, chosen.SubIndex, chosen.DisplayName);
+                        if (lockedReg.IsFriendsGroup)
+                        {
+                            var chosenFriend = lockedReg.Friends[_atlasHoveredAethIdx];
+                            string label = string.IsNullOrWhiteSpace(chosenFriend.Label) ? chosenFriend.Name : chosenFriend.Label;
+                            Close();
+                            _invoker.GameBridge.ExecuteFriendEstateTeleport(chosenFriend.ContentId, label);
+                        }
+                        else
+                        {
+                            var chosen = lockedReg.Aetherytes[_atlasHoveredAethIdx];
+                            Close();
+                            _invoker.GameBridge.ExecuteTeleport(chosen.AetheryteId, chosen.SubIndex, chosen.DisplayName);
+                        }
                         ImGui.End();
                         return;
                     }
@@ -1141,7 +1166,7 @@ public sealed class WheelOverlay
             else
                 _atlasOuterAnim = MathF.Min(1f, _atlasOuterAnim + dt * MathF.Max(14f, config.AnimationSpeed * 1.15f));
 
-            int aCount = Math.Min(_atlasVisibleRegions[_atlasLockedRegionIdx].Aetherytes.Count, _atlasOuterHoverAnims.Length);
+            int aCount = Math.Min(_atlasVisibleRegions[_atlasLockedRegionIdx].ItemCount, _atlasOuterHoverAnims.Length);
             for (int i = 0; i < aCount; i++)
             {
                 float target = i == _atlasHoveredAethIdx ? 1f : 0f;
@@ -1205,30 +1230,51 @@ public sealed class WheelOverlay
     }
 
     /// <summary>
-    /// Paginates regions to max 10 slices per Atlas page (pinning Home & Favs at 12 o'clock on every page).
+    /// Paginates regions to max 10 slices per Atlas page (pinning Home & Favs and optional Friends at top).
     /// </summary>
     public static int BuildAtlasVisiblePage(
         IReadOnlyList<TeleportRegionGroup> allRegions,
+        IReadOnlyList<AtlasFriendEntry>? atlasFriends,
         ref int subPage,
         List<TeleportRegionGroup> output)
     {
         output.Clear();
+        bool hasFriends = atlasFriends != null && atlasFriends.Count > 0;
+
+        TeleportRegionGroup? friendsGroup = null;
+        if (hasFriends)
+        {
+            friendsGroup = new TeleportRegionGroup
+            {
+                Name = "Friends",
+                IconId = 66105u, // Party / Social icon
+                ExVersionId = 998u,
+                IsFriendsGroup = true,
+                Friends = atlasFriends!.Take(12).ToList(),
+            };
+        }
+
         if (allRegions.Count == 0)
         {
             subPage = 0;
+            if (friendsGroup != null)
+                output.Add(friendsGroup);
             return 1;
         }
 
         TeleportRegionGroup? pinnedHome = allRegions[0].IsHomeAndFavs ? allRegions[0] : null;
         int startOffset = pinnedHome != null ? 1 : 0;
+        int pinnedCount = (pinnedHome != null ? 1 : 0) + (friendsGroup != null ? 1 : 0);
         int regularCount = allRegions.Count - startOffset;
-        int perPage = pinnedHome != null ? 9 : 10;
+        int perPage = Math.Max(1, 10 - pinnedCount);
 
         int totalPages = Math.Max(1, (regularCount + perPage - 1) / perPage);
         subPage = Math.Clamp(subPage, 0, totalPages - 1);
 
         if (pinnedHome != null)
             output.Add(pinnedHome);
+        if (friendsGroup != null)
+            output.Add(friendsGroup);
 
         int sliceStart = startOffset + subPage * perPage;
         int sliceEnd = Math.Min(allRegions.Count, sliceStart + perPage);
@@ -1272,6 +1318,7 @@ public sealed class WheelOverlay
         float bgAlpha = config.BackgroundOpacity * ease;
 
         Vector4 aetherAccent = new(0.32f, 0.88f, 1.00f, 1.00f);
+        Vector4 friendAccent = new(0.98f, 0.56f, 0.72f, 1.00f);
         Vector4 primaryAccent = config.AccentColor;
 
         // 1. Ambient Halo
@@ -1285,11 +1332,12 @@ public sealed class WheelOverlay
         float effectiveLabelScale = config.LabelScale * MathF.Min(1f, radiusRatio * 1.15f);
         float effectiveIconScale = config.IconScale * radiusRatio;
 
-        // 2. Outer Ring (Dynamic Aetherytes of Locked Region — blooms smoothly outward!)
+        // 2. Outer Ring (Dynamic Aetherytes OR Friends of Locked Region — blooms smoothly outward!)
         if (lockedRegionIdx >= 0 && lockedRegionIdx < regCount && outerEase > 0.02f)
         {
             var activeReg = regions[lockedRegionIdx];
-            int aCount = activeReg.Aetherytes.Count;
+            int aCount = activeReg.ItemCount;
+            Vector4 outerAccent = activeReg.IsFriendsGroup ? friendAccent : aetherAccent;
             if (aCount > 0)
             {
                 float rOIn = rOuterIn;
@@ -1301,7 +1349,6 @@ public sealed class WheelOverlay
 
                 for (int i = 0; i < aCount; i++)
                 {
-                    var aeth = activeReg.Aetherytes[i];
                     float h = i < outerHoverAnims.Length ? outerHoverAnims[i] : (i == hoveredAethIdx ? 1f : 0f);
                     bool isHov = i == hoveredAethIdx;
 
@@ -1311,9 +1358,9 @@ public sealed class WheelOverlay
 
                     float rSliceOut = rOOut + 6f * radiusRatio * h;
 
-                    float fillR = 0.056f + aetherAccent.X * 0.24f * h;
-                    float fillG = 0.070f + aetherAccent.Y * 0.24f * h;
-                    float fillB = 0.105f + aetherAccent.Z * 0.24f * h;
+                    float fillR = 0.056f + outerAccent.X * 0.24f * h;
+                    float fillG = 0.070f + outerAccent.Y * 0.24f * h;
+                    float fillB = 0.105f + outerAccent.Z * 0.24f * h;
                     float fillA = Math.Clamp((config.BackgroundOpacity + 0.06f * h) * oAlpha, 0f, 0.96f);
 
                     DrawAnnularWedgeFilled(dl, center, rOIn, rSliceOut, a0, a1, oSegs,
@@ -1324,20 +1371,18 @@ public sealed class WheelOverlay
                         WheelTheme.ToU32(0.70f + 0.30f * h, 0.90f, 1.00f, (0.045f + 0.09f * h) * oAlpha));
 
                     uint borderCol = isHov
-                        ? WheelTheme.ToU32(aetherAccent, 0.85f * oAlpha)
-                        : WheelTheme.ToU32(0.65f, 0.85f, 1.00f, 0.16f * oAlpha);
+                        ? WheelTheme.ToU32(outerAccent, 0.85f * oAlpha)
+                        : WheelTheme.ToU32(outerAccent.X * 0.45f + 0.45f, outerAccent.Y * 0.45f + 0.45f, outerAccent.Z * 0.45f + 0.45f, 0.18f * oAlpha);
                     DrawAnnularWedgeOutline(dl, center, rOIn, rSliceOut, a0, a1, oSegs, borderCol, isHov ? 1.5f : 1.0f);
 
                     if (h > 0.03f)
                     {
                         DrawArcStroke(dl, center, rSliceOut - 1f, a0 + 0.012f, a1 - 0.012f, oSegs,
-                            WheelTheme.ToU32(aetherAccent, 0.96f * h * oAlpha), 2.8f * radiusRatio);
+                            WheelTheme.ToU32(outerAccent, 0.96f * h * oAlpha), 2.8f * radiusRatio);
                     }
 
-                    // Aetheryte short name & subtle cost/fav marker
                     float rContent = rOIn + (rSliceOut - rOIn) * 0.50f;
                     Vector2 pos = center + new Vector2(MathF.Cos(aMid), MathF.Sin(aMid)) * rContent;
-                    string shortName = ShortenOuterAetheryteName(aeth);
                     uint fgCol = isHov
                         ? WheelTheme.ToU32(1f, 1f, 1f, oAlpha)
                         : WheelTheme.ToU32(0.88f, 0.94f, 1.00f, 0.92f * oAlpha);
@@ -1345,11 +1390,24 @@ public sealed class WheelOverlay
                     float maxW = ComputeMaxLabelWidth(rContent, oStep, aCount);
                     if (radiusRatio >= 0.55f)
                     {
-                        DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
-                        uint costCol = aeth.GilCost == 0
-                            ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
-                            : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
-                        DrawCenteredTruncatedText(dl, aeth.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
+                        if (activeReg.IsFriendsGroup)
+                        {
+                            var fr = activeReg.Friends[i];
+                            string shortName = string.IsNullOrWhiteSpace(fr.Label) ? fr.Name : fr.Label;
+                            DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
+                            DrawCenteredTruncatedText(dl, "Estate", pos + new Vector2(0f, 9.5f * radiusRatio),
+                                WheelTheme.ToU32(friendAccent, (0.84f + 0.16f * h) * oAlpha), maxW * 0.88f, effectiveLabelScale * 0.80f);
+                        }
+                        else
+                        {
+                            var aeth = activeReg.Aetherytes[i];
+                            string shortName = ShortenOuterAetheryteName(aeth);
+                            DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
+                            uint costCol = aeth.GilCost == 0
+                                ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
+                                : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
+                            DrawCenteredTruncatedText(dl, aeth.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
+                        }
                     }
                 }
             }
@@ -1372,7 +1430,9 @@ public sealed class WheelOverlay
                 float a0 = aMid - rStep * 0.5f + rHalfGap;
                 float a1 = aMid + rStep * 0.5f - rHalfGap;
 
-                Vector4 regAccent = reg.IsHomeAndFavs ? primaryAccent : aetherAccent;
+                Vector4 regAccent = reg.IsHomeAndFavs
+                    ? primaryAccent
+                    : (reg.IsFriendsGroup ? friendAccent : aetherAccent);
                 float rIn = rInner + 1.5f * radiusRatio;
                 float rOut = rMid + (isLocked && hoveredAethIdx < 0 ? 3.5f * radiusRatio * h : 0f);
 
@@ -1458,18 +1518,31 @@ public sealed class WheelOverlay
             uint subCol = WheelTheme.ToU32(0.62f, 0.74f, 0.86f, 0.90f * ease);
 
             if (lockedRegionIdx >= 0 && lockedRegionIdx < regCount &&
-                hoveredAethIdx >= 0 && hoveredAethIdx < regions[lockedRegionIdx].Aetherytes.Count)
+                hoveredAethIdx >= 0 && hoveredAethIdx < regions[lockedRegionIdx].ItemCount)
             {
-                var aeth = regions[lockedRegionIdx].Aetherytes[hoveredAethIdx];
-                DrawCenteredTruncatedText(dl, ShortenOuterAetheryteName(aeth), center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.78f, hubScale);
-                DrawCenteredTruncatedText(dl, aeth.CostText, center + new Vector2(0f, 9f * radiusRatio),
-                    aeth.GilCost == 0 ? WheelTheme.ToU32(WheelTheme.OnlineDot, ease) : WheelTheme.ToU32(WheelTheme.GilYellow, ease), rHub * 1.65f, hubScale * 0.88f);
+                var lockedReg = regions[lockedRegionIdx];
+                if (lockedReg.IsFriendsGroup)
+                {
+                    var fr = lockedReg.Friends[hoveredAethIdx];
+                    string title = string.IsNullOrWhiteSpace(fr.Label) ? fr.Name : fr.Label;
+                    DrawCenteredTruncatedText(dl, title, center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.78f, hubScale);
+                    DrawCenteredTruncatedText(dl, "Friend Estate", center + new Vector2(0f, 9f * radiusRatio),
+                        WheelTheme.ToU32(friendAccent, ease), rHub * 1.65f, hubScale * 0.88f);
+                }
+                else
+                {
+                    var aeth = lockedReg.Aetherytes[hoveredAethIdx];
+                    DrawCenteredTruncatedText(dl, ShortenOuterAetheryteName(aeth), center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.78f, hubScale);
+                    DrawCenteredTruncatedText(dl, aeth.CostText, center + new Vector2(0f, 9f * radiusRatio),
+                        aeth.GilCost == 0 ? WheelTheme.ToU32(WheelTheme.OnlineDot, ease) : WheelTheme.ToU32(WheelTheme.GilYellow, ease), rHub * 1.65f, hubScale * 0.88f);
+                }
             }
             else if (lockedRegionIdx >= 0 && lockedRegionIdx < regCount)
             {
                 var reg = regions[lockedRegionIdx];
                 DrawCenteredTruncatedText(dl, reg.Name, center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.75f, hubScale);
-                DrawCenteredTruncatedText(dl, $"{reg.Aetherytes.Count} spots →", center + new Vector2(0f, 9f * radiusRatio), subCol, rHub * 1.65f, hubScale * 0.86f);
+                string countText = reg.IsFriendsGroup ? $"{reg.ItemCount} estates →" : $"{reg.ItemCount} spots →";
+                DrawCenteredTruncatedText(dl, countText, center + new Vector2(0f, 9f * radiusRatio), subCol, rHub * 1.65f, hubScale * 0.86f);
             }
             else
             {

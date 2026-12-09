@@ -95,6 +95,21 @@ public sealed class WheelSlot
 }
 
 [Serializable]
+public sealed class AtlasFriendEntry
+{
+    public ulong ContentId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+
+    public AtlasFriendEntry Clone() => new()
+    {
+        ContentId = ContentId,
+        Name = Name,
+        Label = Label,
+    };
+}
+
+[Serializable]
 public sealed class WheelPage
 {
     public string Name { get; set; } = "Default";
@@ -170,6 +185,7 @@ public sealed class WheelConfig : IPluginConfiguration
     public bool ShowFlickGuide { get; set; } = true;
 
     public List<WheelPage> Pages { get; set; } = [];
+    public List<AtlasFriendEntry> AtlasFriends { get; set; } = [];
 
     public void EnsureDefaults()
     {
@@ -303,6 +319,9 @@ public sealed class WheelConfig : IPluginConfiguration
                     slot.ActionType = WheelActionType.SlashCommand;
             }
         }
+
+        AtlasFriends ??= [];
+        AtlasFriends.RemoveAll(f => f == null || f.ContentId == 0);
 
         if (ActivePageIndex < 0 || ActivePageIndex >= Pages.Count)
             ActivePageIndex = 0;
@@ -455,6 +474,13 @@ public sealed class WheelConfig : IPluginConfiguration
                 DisableInGpose = p.DisableInGpose,
                 Slots = p.Slots.Select(s => s.Clone()).ToList(),
             });
+        }
+
+        AtlasFriends.Clear();
+        if (source.AtlasFriends != null)
+        {
+            foreach (var f in source.AtlasFriends)
+                AtlasFriends.Add(f.Clone());
         }
 
         EnsureDefaults();
