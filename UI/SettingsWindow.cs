@@ -33,6 +33,7 @@ public sealed class SettingsWindow
     private CollectibleKind _collectiblePickerKind = CollectibleKind.Emote;
     private string _collectibleSearch = string.Empty;
     private bool _collectibleUnlockedOnly = true;
+    private float _windowAlpha;
 
     private static readonly (int Code, string Name)[] FriendIconPresets =
     [
@@ -145,26 +146,48 @@ public sealed class SettingsWindow
 
     public void Draw(nint gameHwnd)
     {
+        float dt = Math.Clamp(ImGui.GetIO().DeltaTime, 0.001f, 0.05f);
+        bool instant = _config.AnimationSpeed <= 0.01f;
+
         if (!IsOpen)
         {
             if (_hotkeys.IsRecording)
                 _hotkeys.CancelRecording();
-            return;
-        }
 
-        if (_hotkeys.PollRecording(_config, gameHwnd))
-            _saveConfig();
+            if (instant)
+                _windowAlpha = 0f;
+            else
+                _windowAlpha = MathF.Max(0f, _windowAlpha - dt * MathF.Max(9.5f, _config.AnimationSpeed * 1.15f));
+
+            if (_windowAlpha <= 0.005f)
+                return;
+        }
+        else
+        {
+            if (instant)
+                _windowAlpha = 1f;
+            else
+                _windowAlpha = MathF.Min(1f, _windowAlpha + dt * MathF.Max(8.5f, _config.AnimationSpeed));
+
+            if (_hotkeys.PollRecording(_config, gameHwnd))
+                _saveConfig();
+        }
 
         _config.EnsureDefaults();
         ClampSelection();
 
+        float inv = 1f - _windowAlpha;
+        float easedAlpha = 1f - inv * inv * inv;
+
         using var theme = WheelTheme.Push(_config.AccentColor);
+        ImGui.PushStyleVar(ImGuiStyleVar.Alpha, Math.Clamp(easedAlpha, 0.01f, 1f));
 
         ImGui.SetNextWindowSize(new Vector2(800f, 580f), ImGuiCond.FirstUseEver);
         ImGui.SetNextWindowSizeConstraints(new Vector2(680f, 470f), new Vector2(1340f, 960f));
 
+        ImGuiWindowFlags winFlags = IsOpen ? ImGuiWindowFlags.None : ImGuiWindowFlags.NoInputs;
         bool open = IsOpen;
-        if (ImGui.Begin("QuickWheel  ·  Radial Plugin Launcher###QuickWheelSettings", ref open))
+        if (ImGui.Begin("QuickWheel  ·  Radial Plugin Launcher###QuickWheelSettings", ref open, winFlags))
         {
             DrawHeaderBar();
             ImGui.Spacing();
@@ -203,8 +226,10 @@ public sealed class SettingsWindow
             }
         }
         ImGui.End();
+        ImGui.PopStyleVar();
 
-        IsOpen = open;
+        if (IsOpen)
+            IsOpen = open;
     }
 
     private void DrawHeaderBar()

@@ -30,6 +30,7 @@ public sealed class WheelOverlay
     // Concentric 2-Ring Teleport Atlas state
     private int _atlasSubPage;
     private int _atlasLockedRegionIdx = -1;
+    private int _atlasFadingRegionIdx = -1;
     private int _atlasPendingRegionIdx = -1;
     private float _atlasPendingTimer;
     private float _atlasCollapseTimer;
@@ -96,6 +97,7 @@ public sealed class WheelOverlay
         _hoverSwitchTimer = 0f;
         _hoverSwitchCooldown = 0.20f;
         _atlasLockedRegionIdx = -1;
+        _atlasFadingRegionIdx = -1;
         _atlasPendingRegionIdx = -1;
         _atlasPendingTimer = 0f;
         _atlasCollapseTimer = 0f;
@@ -121,6 +123,7 @@ public sealed class WheelOverlay
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
         _atlasLockedRegionIdx = -1;
+        _atlasFadingRegionIdx = -1;
         _atlasPendingRegionIdx = -1;
         _atlasPendingTimer = 0f;
         _atlasCollapseTimer = 0f;
@@ -142,6 +145,7 @@ public sealed class WheelOverlay
         _hoverSwitchTimer = 0f;
         _hoverSwitchCooldown = 0.42f; // Prevent accidental immediate bounce-back
         _atlasLockedRegionIdx = -1;
+        _atlasFadingRegionIdx = -1;
         _atlasPendingRegionIdx = -1;
         _atlasPendingTimer = 0f;
         _atlasCollapseTimer = 0f;
@@ -294,7 +298,7 @@ public sealed class WheelOverlay
             if (reducedMotion || config.AnimationSpeed <= 0.01f)
                 _openAnim = 0f;
             else
-                _openAnim = MathF.Max(0f, _openAnim - dt * config.AnimationSpeed * 1.35f);
+                _openAnim = MathF.Max(0f, _openAnim - dt * config.AnimationSpeed * 1.12f);
 
             if (_openAnim <= 0.001f)
                 return;
@@ -1273,10 +1277,11 @@ public sealed class WheelOverlay
 
         if (_atlasLockedRegionIdx >= 0 && _atlasLockedRegionIdx < _atlasVisibleRegions.Count)
         {
+            _atlasFadingRegionIdx = _atlasLockedRegionIdx;
             if (reducedMotion || config.AnimationSpeed <= 0.01f)
                 _atlasOuterAnim = 1f;
             else
-                _atlasOuterAnim = MathF.Min(1f, _atlasOuterAnim + dt * MathF.Max(14f, config.AnimationSpeed * 1.15f));
+                _atlasOuterAnim = MathF.Min(1f, _atlasOuterAnim + dt * MathF.Max(9.5f, config.AnimationSpeed * 1.15f));
 
             int aCount = Math.Min(_atlasVisibleRegions[_atlasLockedRegionIdx].ItemCount, _atlasOuterHoverAnims.Length);
             for (int i = 0; i < aCount; i++)
@@ -1287,7 +1292,13 @@ public sealed class WheelOverlay
         }
         else
         {
-            _atlasOuterAnim = MathF.Max(0f, _atlasOuterAnim - dt * 18f);
+            if (reducedMotion || config.AnimationSpeed <= 0.01f)
+                _atlasOuterAnim = 0f;
+            else
+                _atlasOuterAnim = MathF.Max(0f, _atlasOuterAnim - dt * MathF.Max(9.0f, config.AnimationSpeed * 1.10f));
+
+            if (_atlasOuterAnim <= 0.01f)
+                _atlasFadingRegionIdx = -1;
         }
 
         float inv = 1f - _openAnim;
@@ -1318,7 +1329,8 @@ public sealed class WheelOverlay
             pendingRegionIdx: _atlasPendingRegionIdx,
             pendingSwitchProgress: pendingSwitchProgress,
             hoveredMutedIdx: hoveredMutedRegion,
-            accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null);
+            accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null,
+            outerRegionIdxOverride: _atlasLockedRegionIdx >= 0 ? _atlasLockedRegionIdx : _atlasFadingRegionIdx);
     }
 
     private void SelectAtlasRegion(int regIdx, WheelConfig config, bool reducedMotion)
@@ -1334,6 +1346,7 @@ public sealed class WheelOverlay
     private void ResetAtlasRegionSelection()
     {
         _atlasLockedRegionIdx = -1;
+        _atlasFadingRegionIdx = -1;
         _atlasPendingRegionIdx = -1;
         _atlasPendingTimer = 0f;
         _atlasCollapseTimer = 0f;
@@ -1472,7 +1485,8 @@ public sealed class WheelOverlay
         int pendingRegionIdx = -1,
         float pendingSwitchProgress = 0f,
         int hoveredMutedIdx = -1,
-        Vector4? accentOverride = null)
+        Vector4? accentOverride = null,
+        int outerRegionIdxOverride = -2)
     {
         if (ease <= 0.01f)
             return;
@@ -1493,7 +1507,8 @@ public sealed class WheelOverlay
         Vector4 primaryAccent = accentOverride ?? config.AccentColor;
 
         // 1. Ambient Halo
-        float haloR = (lockedRegionIdx >= 0 && outerEase > 0.05f)
+        int outerRegIdx = outerRegionIdxOverride >= -1 ? outerRegionIdxOverride : lockedRegionIdx;
+        float haloR = (outerRegIdx >= 0 && outerEase > 0.05f)
             ? rMid + (rOuterOutFull - rMid) * outerEase
             : rMid;
         dl.AddCircleFilled(center, haloR + 14f * radiusRatio, WheelTheme.ToU32(0.018f, 0.024f, 0.042f, 0.16f * ease), 72);
@@ -1503,10 +1518,10 @@ public sealed class WheelOverlay
         float effectiveLabelScale = config.LabelScale * MathF.Min(1f, radiusRatio * 1.15f);
         float effectiveIconScale = config.IconScale * radiusRatio;
 
-        // 2. Outer Ring (Dynamic Aetherytes OR Friends of Locked Region — blooms smoothly outward!)
-        if (lockedRegionIdx >= 0 && lockedRegionIdx < regCount && !regions[lockedRegionIdx].IsMuted && outerEase > 0.02f)
+        // 2. Outer Ring (Dynamic Aetherytes / Friends / Gearsets — blooms & fades smoothly!)
+        if (outerRegIdx >= 0 && outerRegIdx < regCount && !regions[outerRegIdx].IsMuted && outerEase > 0.02f)
         {
-            var activeReg = regions[lockedRegionIdx];
+            var activeReg = regions[outerRegIdx];
             int aCount = activeReg.ItemCount;
             Vector4 outerAccent = activeReg.IsFriendEstateDetail
                 ? friendAccent

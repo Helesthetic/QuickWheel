@@ -240,7 +240,7 @@ public sealed class WheelConfig : IPluginConfiguration
     public float InnerRadius { get; set; } = 52f;
     public float SliceGapDeg { get; set; } = 2.0f;
     public float BackgroundOpacity { get; set; } = 0.86f;
-    public float AnimationSpeed { get; set; } = 16.0f;
+    public float AnimationSpeed { get; set; } = 9.5f;
     public float IconScale { get; set; } = 1.00f;
     public float LabelScale { get; set; } = 1.00f;
     public Vector4 AccentColor { get; set; } = new(0.95f, 0.74f, 0.30f, 1.00f);
