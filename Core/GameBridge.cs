@@ -107,9 +107,11 @@ public sealed class GameBridge
         return uint.TryParse(trimmed, out aetheryteId) && aetheryteId > 0;
     }
 
-    private static bool IsHousingAetheryteId(uint id) => id is 56 or 57 or 58 or 59 or 60 or 61 or 96 or 97 or 164 or 165;
+    private static bool IsFcHousingAetheryteId(uint id) => id is 56 or 57 or 58 or 96 or 164;
 
-    private static bool IsApartmentAetheryteId(uint id) => id is 59 or 60 or 61 or 97 or 165;
+    private static bool IsPrivateHousingAetheryteId(uint id) => id is 59 or 60 or 61 or 97 or 165;
+
+    private static bool IsHousingAetheryteId(uint id) => IsFcHousingAetheryteId(id) || IsPrivateHousingAetheryteId(id);
 
     public void RefreshAetherytes(bool force = false)
     {
@@ -184,17 +186,22 @@ public sealed class GameBridge
             if (info.AetheryteId == 0)
                 continue;
 
-            bool isHousing = info.HouseId.Id != 0 ||
-                             info.IsApartment ||
+            bool hasValidHouseId = info.HouseId.Id != 0 &&
+                                   info.HouseId.Id != ulong.MaxValue &&
+                                   info.HouseId.TerritoryTypeId != 0 &&
+                                   info.HouseId.TerritoryTypeId != ushort.MaxValue &&
+                                   info.HouseId.WardIndex < 60 &&
+                                   info.HouseId.PlotIndex < 120;
+
+            bool isHousing = info.IsApartment ||
                              info.IsSharedHouse ||
-                             info.Ward > 0 ||
+                             hasValidHouseId ||
                              IsHousingAetheryteId(info.AetheryteId);
 
             AetheryteHouseKind houseKind = AetheryteHouseKind.None;
             if (isHousing)
             {
-                if (info.IsApartment || IsApartmentAetheryteId(info.AetheryteId) ||
-                    info.EstateType is EstateType.ApartmentBuilding or EstateType.ApartmentRoom)
+                if (info.IsApartment || info.EstateType is EstateType.ApartmentBuilding or EstateType.ApartmentRoom)
                 {
                     houseKind = AetheryteHouseKind.Apartment;
                 }
@@ -202,7 +209,7 @@ public sealed class GameBridge
                 {
                     houseKind = AetheryteHouseKind.SharedHouse;
                 }
-                else if (info.EstateType == EstateType.PersonalEstate || info.SubIndex == 1)
+                else if (info.EstateType == EstateType.PersonalEstate || IsPrivateHousingAetheryteId(info.AetheryteId))
                 {
                     houseKind = AetheryteHouseKind.PrivateHouse;
                 }
@@ -212,8 +219,12 @@ public sealed class GameBridge
                 }
             }
 
-            byte ward = info.Ward > 0 ? info.Ward : (info.HouseId.Id != 0 ? (byte)(info.HouseId.WardIndex + 1) : (byte)0);
-            byte plot = info.Plot > 0 ? info.Plot : (info.HouseId.Id != 0 ? (byte)(info.HouseId.PlotIndex + 1) : (byte)0);
+            byte ward = info.Ward is > 0 and <= 60
+                ? info.Ward
+                : (hasValidHouseId ? (byte)(info.HouseId.WardIndex + 1) : (byte)0);
+            byte plot = info.Plot is > 0 and <= 120
+                ? info.Plot
+                : (hasValidHouseId ? (byte)(info.HouseId.PlotIndex + 1) : (byte)0);
 
             AddAetheryteEntry(
                 aethSheet,
@@ -241,15 +252,15 @@ public sealed class GameBridge
             if (entry.AetheryteId == 0)
                 continue;
 
-            bool isHousing = entry.IsApartment || entry.IsSharedHouse || entry.Ward > 0 || IsHousingAetheryteId(entry.AetheryteId);
+            bool isHousing = entry.IsApartment || entry.IsSharedHouse || (entry.Ward is > 0 and <= 60) || IsHousingAetheryteId(entry.AetheryteId);
             AetheryteHouseKind houseKind = AetheryteHouseKind.None;
             if (isHousing)
             {
-                if (entry.IsApartment || IsApartmentAetheryteId(entry.AetheryteId))
+                if (entry.IsApartment)
                     houseKind = AetheryteHouseKind.Apartment;
                 else if (entry.IsSharedHouse)
                     houseKind = AetheryteHouseKind.SharedHouse;
-                else if (entry.SubIndex == 1)
+                else if (IsPrivateHousingAetheryteId(entry.AetheryteId))
                     houseKind = AetheryteHouseKind.PrivateHouse;
                 else
                     houseKind = AetheryteHouseKind.FcHouse;
