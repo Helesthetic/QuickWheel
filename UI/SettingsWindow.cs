@@ -471,6 +471,16 @@ public sealed class SettingsWindow
                 _saveConfig();
             }
 
+            int switchGuard = _config.AtlasRegionSwitchDelayMs;
+            ImGui.SetNextItemWidth(220f);
+            if (ImGui.SliderInt("Region Switch Guard (Anti-Swipe)", ref switchGuard, 0, 450, "%d ms"))
+            {
+                _config.AtlasRegionSwitchDelayMs = switchGuard;
+                _saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Jeda tahan sebelum ganti wilayah saat Outer Ring sudah terbuka, agar sapuan mouse cepat ke sisi lain tidak tak sengaja pindah wilayah. (0 ms = instan, klik kiri = pindah langsung)");
+
             ImGui.Spacing();
             if (ImGui.Button("Refresh Aetheryte List"))
                 _invoker.GameBridge.RefreshAetherytes(force: true);

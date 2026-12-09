@@ -140,6 +140,7 @@ public sealed class WheelConfig : IPluginConfiguration
     public bool AllowScrollPageSwitch { get; set; } = true;
     public bool HoverAutoSwitchEnabled { get; set; } = true;
     public int HoverAutoSwitchDelayMs { get; set; } = 280;
+    public int AtlasRegionSwitchDelayMs { get; set; } = 180;
     public bool BlockWhenGameChatActive { get; set; } = true;
     public bool AutoSwitchGposePage { get; set; } = true;
     public int GposePageIndex { get; set; } = 1;
@@ -176,6 +177,7 @@ public sealed class WheelConfig : IPluginConfiguration
         IconScale = Math.Clamp(IconScale, 0.65f, 1.75f);
         LabelScale = Math.Clamp(LabelScale, 0.65f, 1.60f);
         HoverAutoSwitchDelayMs = Math.Clamp(HoverAutoSwitchDelayMs, 120, 800);
+        AtlasRegionSwitchDelayMs = Math.Clamp(AtlasRegionSwitchDelayMs, 0, 450);
 
         if (Pages.Count == 0)
         {
@@ -409,6 +411,7 @@ public sealed class WheelConfig : IPluginConfiguration
         AllowScrollPageSwitch = source.AllowScrollPageSwitch;
         HoverAutoSwitchEnabled = source.HoverAutoSwitchEnabled;
         HoverAutoSwitchDelayMs = source.HoverAutoSwitchDelayMs;
+        AtlasRegionSwitchDelayMs = source.AtlasRegionSwitchDelayMs;
         BlockWhenGameChatActive = source.BlockWhenGameChatActive;
         AutoSwitchGposePage = source.AutoSwitchGposePage;
         GposePageIndex = source.GposePageIndex;

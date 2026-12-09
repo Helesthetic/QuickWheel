@@ -29,6 +29,9 @@ public sealed class WheelOverlay
     // Concentric 2-Ring Teleport Atlas state
     private int _atlasSubPage;
     private int _atlasLockedRegionIdx = -1;
+    private int _atlasPendingRegionIdx = -1;
+    private float _atlasPendingTimer;
+    private bool _atlasPointerInOuter;
     private int _atlasHoveredAethIdx = -1;
     private int _atlasPrevHoveredAethIdx = -1;
     private float _atlasOuterAnim;
@@ -83,6 +86,9 @@ public sealed class WheelOverlay
         _hoverSwitchTimer = 0f;
         _hoverSwitchCooldown = 0.20f;
         _atlasLockedRegionIdx = -1;
+        _atlasPendingRegionIdx = -1;
+        _atlasPendingTimer = 0f;
+        _atlasPointerInOuter = false;
         _atlasHoveredAethIdx = -1;
         _atlasPrevHoveredAethIdx = -1;
         _atlasOuterAnim = 0f;
@@ -103,6 +109,9 @@ public sealed class WheelOverlay
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
         _atlasLockedRegionIdx = -1;
+        _atlasPendingRegionIdx = -1;
+        _atlasPendingTimer = 0f;
+        _atlasPointerInOuter = false;
         _atlasHoveredAethIdx = -1;
         _atlasPrevHoveredAethIdx = -1;
     }
@@ -120,6 +129,9 @@ public sealed class WheelOverlay
         _hoverSwitchTimer = 0f;
         _hoverSwitchCooldown = 0.42f; // Prevent accidental immediate bounce-back
         _atlasLockedRegionIdx = -1;
+        _atlasPendingRegionIdx = -1;
+        _atlasPendingTimer = 0f;
+        _atlasPointerInOuter = false;
         _atlasHoveredAethIdx = -1;
         _atlasPrevHoveredAethIdx = -1;
         _atlasOuterAnim = 0f;
@@ -879,6 +891,7 @@ public sealed class WheelOverlay
         float rMid = config.OuterRadius;
         float rOuterIn = rMid + AtlasOuterRingGap;
         float rOuterOut = rOuterIn + AtlasOuterRingWidth;
+        float pendingSwitchProgress = 0f;
 
         if (_isOpen)
         {
@@ -888,45 +901,87 @@ public sealed class WheelOverlay
                 return;
             }
 
-            // 3-Zone Concentric Hit Test with Smart Region Lock
+            // 3-Zone Concentric Hit Test with Smart Region Lock + Hysteresis + Anti-Swipe Dwell Guard
             Vector2 delta = mouse - _center;
             float dist = delta.Length();
+            float innerSwitchThreshold = _atlasPointerInOuter ? MathF.Max(rInner + 16f, rMid - 14f) : (rMid + 4f);
+            int hoveredInnerRegion = -1;
 
             if (dist < rInner * 0.88f)
             {
                 // Center deadzone -> cancel selection
+                _atlasPointerInOuter = false;
                 _atlasHoveredAethIdx = -1;
                 _atlasPrevHoveredAethIdx = -1;
+                _atlasPendingRegionIdx = -1;
+                _atlasPendingTimer = 0f;
             }
-            else if (dist < rMid + 4f)
+            else if (dist < innerSwitchThreshold)
             {
                 // Zone 2: Inner Region Ring
-                int regHit = HitTestSlice(_center, mouse, rInner * 0.88f, _atlasVisibleRegions.Count);
-                if (regHit >= 0 && regHit != _atlasLockedRegionIdx)
-                {
-                    _atlasLockedRegionIdx = regHit;
-                    _atlasHoveredAethIdx = -1;
-                    _atlasPrevHoveredAethIdx = -1;
-                    _atlasOuterAnim = reducedMotion ? 1f : 0.12f;
-                    Array.Clear(_atlasOuterHoverAnims);
-                    _invoker.GameBridge.PlayUiSound(GameBridge.SoundHoverTick, config.EnableUiSounds);
-                }
+                _atlasPointerInOuter = false;
                 _atlasHoveredAethIdx = -1;
                 _atlasPrevHoveredAethIdx = -1;
+
+                int regHit = HitTestSlice(_center, mouse, rInner * 0.88f, _atlasVisibleRegions.Count);
+                hoveredInnerRegion = regHit;
+
+                if (regHit >= 0)
+                {
+                    if (_atlasLockedRegionIdx < 0 || config.AtlasRegionSwitchDelayMs <= 0)
+                    {
+                        // First region selection (or guard disabled) -> Instant 0ms open
+                        if (regHit != _atlasLockedRegionIdx)
+                            SelectAtlasRegion(regHit, config, reducedMotion);
+                        _atlasPendingRegionIdx = -1;
+                        _atlasPendingTimer = 0f;
+                    }
+                    else if (regHit == _atlasLockedRegionIdx)
+                    {
+                        _atlasPendingRegionIdx = -1;
+                        _atlasPendingTimer = 0f;
+                    }
+                    else
+                    {
+                        // Outer ring is already open: require short dwell so fast cross-ring swipes never flip regions
+                        if (regHit != _atlasPendingRegionIdx)
+                        {
+                            _atlasPendingRegionIdx = regHit;
+                            _atlasPendingTimer = 0f;
+                        }
+
+                        float delaySec = Math.Clamp(config.AtlasRegionSwitchDelayMs, 0, 450) / 1000f;
+                        _atlasPendingTimer += dt;
+                        pendingSwitchProgress = delaySec > 0.001f ? Math.Clamp(_atlasPendingTimer / delaySec, 0f, 1f) : 1f;
+
+                        if (_atlasPendingTimer >= delaySec)
+                        {
+                            SelectAtlasRegion(regHit, config, reducedMotion);
+                            _atlasPendingRegionIdx = -1;
+                            _atlasPendingTimer = 0f;
+                            pendingSwitchProgress = 0f;
+                        }
+                    }
+                }
             }
             else
             {
-                // Zone 3: Outer Aetheryte Ring (Region stays LOCKED so user can flick 360° freely!)
+                // Zone 3: Outer Aetheryte Ring (Region stays LOCKED + swipe guard clears immediately)
+                _atlasPointerInOuter = true;
+                _atlasPendingRegionIdx = -1;
+                _atlasPendingTimer = 0f;
+
                 if (_atlasLockedRegionIdx < 0 && _atlasVisibleRegions.Count > 0)
                 {
-                    _atlasLockedRegionIdx = HitTestSlice(_center, mouse, rInner * 0.88f, _atlasVisibleRegions.Count);
-                    _atlasOuterAnim = reducedMotion ? 1f : 0.20f;
+                    int initReg = HitTestSlice(_center, mouse, rInner * 0.88f, _atlasVisibleRegions.Count);
+                    if (initReg >= 0)
+                        SelectAtlasRegion(initReg, config, reducedMotion);
                 }
 
                 if (_atlasLockedRegionIdx >= 0 && _atlasLockedRegionIdx < _atlasVisibleRegions.Count)
                 {
                     var lockedReg = _atlasVisibleRegions[_atlasLockedRegionIdx];
-                    _atlasHoveredAethIdx = HitTestSlice(_center, mouse, rMid + 4f, lockedReg.Aetherytes.Count);
+                    _atlasHoveredAethIdx = HitTestSlice(_center, mouse, innerSwitchThreshold, lockedReg.Aetherytes.Count);
                     if (_atlasHoveredAethIdx != _atlasPrevHoveredAethIdx)
                     {
                         if (_atlasHoveredAethIdx >= 0)
@@ -1025,6 +1080,14 @@ public sealed class WheelOverlay
                         ImGui.End();
                         return;
                     }
+                    else if (hoveredInnerRegion >= 0 && hoveredInnerRegion != _atlasLockedRegionIdx)
+                    {
+                        // Instant region switch on left-click without waiting for dwell guard
+                        SelectAtlasRegion(hoveredInnerRegion, config, reducedMotion);
+                        _atlasPendingRegionIdx = -1;
+                        _atlasPendingTimer = 0f;
+                        pendingSwitchProgress = 0f;
+                    }
                     else if (dist < rInner * 0.88f && config.ActivationMode == WheelActivationMode.Toggle)
                     {
                         Close(config, playCancelSound: true);
@@ -1086,12 +1149,27 @@ public sealed class WheelOverlay
             outerEase,
             _invoker,
             radiusOverride: -1f,
-            pointerPos: _isOpen ? mouse : null);
+            pointerPos: _isOpen ? mouse : null,
+            pendingRegionIdx: _atlasPendingRegionIdx,
+            pendingSwitchProgress: pendingSwitchProgress);
+    }
+
+    private void SelectAtlasRegion(int regIdx, WheelConfig config, bool reducedMotion)
+    {
+        _atlasLockedRegionIdx = regIdx;
+        _atlasHoveredAethIdx = -1;
+        _atlasPrevHoveredAethIdx = -1;
+        _atlasOuterAnim = reducedMotion ? 1f : 0.14f;
+        Array.Clear(_atlasOuterHoverAnims);
+        _invoker.GameBridge.PlayUiSound(GameBridge.SoundHoverTick, config.EnableUiSounds);
     }
 
     private void ResetAtlasRegionSelection()
     {
         _atlasLockedRegionIdx = -1;
+        _atlasPendingRegionIdx = -1;
+        _atlasPendingTimer = 0f;
+        _atlasPointerInOuter = false;
         _atlasHoveredAethIdx = -1;
         _atlasPrevHoveredAethIdx = -1;
         _atlasOuterAnim = 0f;
@@ -1149,7 +1227,9 @@ public sealed class WheelOverlay
         float outerEase,
         PluginInvoker invoker,
         float radiusOverride = -1f,
-        Vector2? pointerPos = null)
+        Vector2? pointerPos = null,
+        int pendingRegionIdx = -1,
+        float pendingSwitchProgress = 0f)
     {
         if (ease <= 0.01f)
             return;
@@ -1286,6 +1366,14 @@ public sealed class WheelOverlay
                 {
                     DrawArcStroke(dl, center, rOut - 1f, a0 + 0.015f, a1 - 0.015f, rSegs,
                         WheelTheme.ToU32(regAccent, 0.95f * h * ease), 2.5f * radiusRatio);
+                }
+
+                // Subtle dwell progress arc when intentionally holding over another region to switch
+                if (i == pendingRegionIdx && pendingSwitchProgress > 0.05f)
+                {
+                    float pSpan = (a1 - a0) * pendingSwitchProgress;
+                    DrawArcStroke(dl, center, rOut - 1f, aMid - pSpan * 0.5f, aMid + pSpan * 0.5f, Math.Max(6, rSegs),
+                        WheelTheme.ToU32(primaryAccent, 0.92f * ease), 2.6f * radiusRatio);
                 }
 
                 float rContent = rIn + (rOut - rIn) * 0.52f;
