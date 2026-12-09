@@ -417,7 +417,7 @@ public sealed class GamepadController
                 Math.Clamp((info.Zpos - 32767.5f) / 32767.5f, -1f, 1f),
                 Math.Clamp(((info.Rpos - 32767.5f) / 32767.5f) * ySign, -1f, 1f));
 
-            snap = new GamepadSnapshot(true, $"DirectInput / OEM #{joyId + 1}", b, raw, ls, rs);
+            snap = new GamepadSnapshot(true, $"DirectInput #{joyId + 1}", b, raw, ls, rs);
             return true;
         }
         catch

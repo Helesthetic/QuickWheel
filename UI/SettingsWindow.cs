@@ -2872,7 +2872,7 @@ public sealed class SettingsWindow
             ImGui.TextColored(statusCol, snap.Connected ? $"● Connected ({snap.BackendName})" : "● Disconnected");
             if (!snap.Connected)
             {
-                ImGui.TextWrapped("Plug in an Xbox, PlayStation, or OEM controller (XInput or DirectInput/HID) to test live input.");
+                ImGui.TextWrapped("Connect an Xbox, PlayStation, or third-party controller (XInput or DirectInput) to test live input.");
             }
 
             ImGui.Spacing();
@@ -2932,7 +2932,7 @@ public sealed class SettingsWindow
         // Right Pane: Gamepad Settings & Usage Guide
         ImGui.BeginChild("##ControllerSettingsPane", new Vector2(0f, availH), true);
         {
-            ImGui.TextColored(_config.AccentColor, "Gamepad / Controller Settings (XInput + OEM / DirectInput)");
+            ImGui.TextColored(_config.AccentColor, "Gamepad / Controller Settings");
             ImGui.Separator();
             ImGui.Spacing();
 
@@ -2943,7 +2943,7 @@ public sealed class SettingsWindow
                 _saveConfig();
             }
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Supports Xbox, modern OEM pads (Gamesir, 8BitDo, Fantech, Flydigi, Rexus) via XInput, plus legacy DirectInput/HID OEM pads via automatic fallback.");
+                ImGui.SetTooltip("Supports Xbox, PlayStation, and third-party controllers via XInput with automatic DirectInput fallback.");
 
             ImGui.BeginDisabled(!_config.EnableGamepad);
             ImGui.Spacing();
@@ -2991,9 +2991,9 @@ public sealed class SettingsWindow
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Increase if your controller has slight stick drift. Watch the gold circle on the left tester.");
 
-            // Invert Y (for OEM DirectInput controllers)
+            // Invert Y (for DirectInput controllers)
             bool invertY = _config.GamepadInvertY;
-            if (ImGui.Checkbox("Invert Aim Stick Y-Axis (for some OEM / DirectInput pads)", ref invertY))
+            if (ImGui.Checkbox("Invert Aim Stick Y-Axis", ref invertY))
             {
                 _config.GamepadInvertY = invertY;
                 _saveConfig();
