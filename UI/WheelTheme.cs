@@ -1,7 +1,23 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using QuickWheel.Core;
 
 namespace QuickWheel.UI;
+
+public readonly record struct WheelPalette(
+    Vector4 SliceFill,
+    Vector4 HubFill,
+    Vector4 Border,
+    Vector4 Text,
+    Vector4 HoverText,
+    Vector4 SubText,
+    Vector4 RecommendedAccent,
+    Vector4 GilColor,
+    float FillAlphaMul,
+    float HubAlphaMul,
+    float HoverWash,
+    float BorderThickness,
+    bool IsLight);
 
 /// <summary>
 /// Scoped Minimalist Dark Glass ImGui theme for QuickWheel settings & popups.
@@ -26,6 +42,136 @@ public static class WheelTheme
     public static readonly Vector4 MutedText  = new(0.62f, 0.67f, 0.77f, 0.92f);
     public static readonly Vector4 Danger     = new(0.98f, 0.42f, 0.40f, 1.00f);
     public static readonly Vector4 Warning    = new(1.00f, 0.78f, 0.28f, 1.00f);
+
+    public static string GetThemeName(WheelThemePreset preset) => preset switch
+    {
+        WheelThemePreset.ObsidianGlass  => "Obsidian Glass (Default)",
+        WheelThemePreset.FfxivHydaelyn  => "FFXIV Hydaelyn (Blue & Gold)",
+        WheelThemePreset.SolutionNine   => "Solution Nine (Cyberpunk)",
+        WheelThemePreset.FrostLight     => "Frost Light (Minimal White)",
+        WheelThemePreset.SakuraPlum     => "Sakura Plum (Cozy Pink)",
+        WheelThemePreset.StealthOutline => "Stealth Outline (Transparent)",
+        WheelThemePreset.Custom         => "Custom Theme",
+        _ => "Obsidian Glass (Default)",
+    };
+
+    public static WheelPalette ResolvePalette(WheelConfig config) => config.ThemePreset switch
+    {
+        WheelThemePreset.FfxivHydaelyn => new WheelPalette(
+            SliceFill:         new(0.086f, 0.118f, 0.200f, 1.00f), // #161E33
+            HubFill:           new(0.063f, 0.090f, 0.161f, 1.00f), // #101729
+            Border:            new(0.831f, 0.686f, 0.373f, 0.38f), // #D4AF5F
+            Text:              new(0.961f, 0.922f, 0.839f, 0.94f), // #F5EBD6
+            HoverText:         new(1.000f, 0.976f, 0.922f, 1.00f), // #FFF9EB
+            SubText:           new(0.722f, 0.659f, 0.510f, 0.90f), // #B8A882
+            RecommendedAccent: new(0.902f, 0.722f, 0.298f, 1.00f), // #E6B84C
+            GilColor:          GilYellow,
+            FillAlphaMul:      1.00f,
+            HubAlphaMul:       1.00f,
+            HoverWash:         0.24f,
+            BorderThickness:   1.25f,
+            IsLight:           false),
+
+        WheelThemePreset.SolutionNine => new WheelPalette(
+            SliceFill:         new(0.039f, 0.043f, 0.078f, 1.00f), // #0A0B14
+            HubFill:           new(0.027f, 0.031f, 0.063f, 1.00f), // #070810
+            Border:            new(0.239f, 0.949f, 1.000f, 0.34f), // #3DF2FF
+            Text:              new(0.910f, 0.969f, 1.000f, 0.94f), // #E8F7FF
+            HoverText:         new(1.000f, 1.000f, 1.000f, 1.00f), // #FFFFFF
+            SubText:           new(0.490f, 0.655f, 0.769f, 0.92f), // #7DA7C4
+            RecommendedAccent: new(0.851f, 0.275f, 0.937f, 1.00f), // #D946EF
+            GilColor:          GilYellow,
+            FillAlphaMul:      1.04f,
+            HubAlphaMul:       1.04f,
+            HoverWash:         0.30f,
+            BorderThickness:   1.35f,
+            IsLight:           false),
+
+        WheelThemePreset.FrostLight => new WheelPalette(
+            SliceFill:         new(0.929f, 0.949f, 0.980f, 1.00f), // #EDF2FA
+            HubFill:           new(0.969f, 0.980f, 1.000f, 1.00f), // #F7FAFF
+            Border:            new(0.278f, 0.333f, 0.412f, 0.28f), // #475569
+            Text:              new(0.094f, 0.125f, 0.188f, 0.94f), // #182030
+            HoverText:         new(0.035f, 0.051f, 0.086f, 1.00f), // #090D16
+            SubText:           new(0.322f, 0.376f, 0.471f, 0.92f), // #526078
+            RecommendedAccent: new(0.145f, 0.388f, 0.922f, 1.00f), // #2563EB
+            GilColor:          new(0.720f, 0.490f, 0.040f, 1.00f), // Warm amber readable on light glass
+            FillAlphaMul:      1.00f,
+            HubAlphaMul:       1.02f,
+            HoverWash:         0.20f,
+            BorderThickness:   1.15f,
+            IsLight:           true),
+
+        WheelThemePreset.SakuraPlum => new WheelPalette(
+            SliceFill:         new(0.110f, 0.071f, 0.129f, 1.00f), // #1C1221
+            HubFill:           new(0.078f, 0.051f, 0.094f, 1.00f), // #140D18
+            Border:            new(0.961f, 0.604f, 0.722f, 0.28f), // #F59AB8
+            Text:              new(0.988f, 0.922f, 0.949f, 0.94f), // #FCEBF2
+            HoverText:         new(1.000f, 1.000f, 1.000f, 1.00f), // #FFFFFF
+            SubText:           new(0.729f, 0.561f, 0.639f, 0.90f), // #BA8FA3
+            RecommendedAccent: new(0.980f, 0.557f, 0.722f, 1.00f), // #FA8EB8
+            GilColor:          GilYellow,
+            FillAlphaMul:      1.00f,
+            HubAlphaMul:       1.00f,
+            HoverWash:         0.25f,
+            BorderThickness:   1.15f,
+            IsLight:           false),
+
+        WheelThemePreset.StealthOutline => new WheelPalette(
+            SliceFill:         new(0.039f, 0.051f, 0.078f, 1.00f), // #0A0D14
+            HubFill:           new(0.035f, 0.047f, 0.071f, 1.00f), // #090C12
+            Border:            new(0.796f, 0.835f, 0.882f, 0.34f), // #CBD5E1
+            Text:              new(0.945f, 0.961f, 0.976f, 0.92f), // #F1F5F9
+            HoverText:         new(1.000f, 1.000f, 1.000f, 1.00f), // #FFFFFF
+            SubText:           new(0.580f, 0.639f, 0.722f, 0.88f), // #94A3B8
+            RecommendedAccent: new(0.220f, 0.741f, 0.973f, 1.00f), // #38BDF8
+            GilColor:          GilYellow,
+            FillAlphaMul:      0.26f,
+            HubAlphaMul:       0.52f,
+            HoverWash:         0.26f,
+            BorderThickness:   1.25f,
+            IsLight:           false),
+
+        WheelThemePreset.Custom => BuildCustomPalette(config),
+
+        _ => new WheelPalette( // ObsidianGlass
+            SliceFill:         new(0.067f, 0.078f, 0.106f, 1.00f), // #11141B
+            HubFill:           new(0.055f, 0.063f, 0.086f, 1.00f), // #0E1016
+            Border:            new(0.749f, 0.839f, 1.000f, 0.14f), // #BFD6FF
+            Text:              new(0.898f, 0.918f, 0.961f, 0.92f), // #E5EAF5
+            HoverText:         new(1.000f, 1.000f, 1.000f, 1.00f), // #FFFFFF
+            SubText:           new(0.580f, 0.639f, 0.749f, 0.86f), // #94A3BF
+            RecommendedAccent: new(0.949f, 0.737f, 0.302f, 1.00f), // #F2BC4D
+            GilColor:          GilYellow,
+            FillAlphaMul:      1.00f,
+            HubAlphaMul:       1.00f,
+            HoverWash:         0.24f,
+            BorderThickness:   1.00f,
+            IsLight:           false),
+    };
+
+    private static WheelPalette BuildCustomPalette(WheelConfig config)
+    {
+        float luma = 0.299f * config.CustomSliceFill.X + 0.587f * config.CustomSliceFill.Y + 0.114f * config.CustomSliceFill.Z;
+        bool isLight = luma > 0.58f;
+        Vector4 hoverTxt = isLight ? new(0.04f, 0.05f, 0.08f, 1f) : new(1f, 1f, 1f, 1f);
+        Vector4 subTxt = new(config.CustomTextColor.X, config.CustomTextColor.Y, config.CustomTextColor.Z, 0.72f);
+        Vector4 gilCol = isLight ? new(0.72f, 0.49f, 0.04f, 1f) : GilYellow;
+        return new WheelPalette(
+            SliceFill:         new(config.CustomSliceFill.X, config.CustomSliceFill.Y, config.CustomSliceFill.Z, 1f),
+            HubFill:           new(config.CustomHubFill.X, config.CustomHubFill.Y, config.CustomHubFill.Z, 1f),
+            Border:            config.CustomBorderColor,
+            Text:              new(config.CustomTextColor.X, config.CustomTextColor.Y, config.CustomTextColor.Z, 0.94f),
+            HoverText:         hoverTxt,
+            SubText:           subTxt,
+            RecommendedAccent: config.AccentColor,
+            GilColor:          gilCol,
+            FillAlphaMul:      1.00f,
+            HubAlphaMul:       1.00f,
+            HoverWash:         0.24f,
+            BorderThickness:   1.15f,
+            IsLight:           isLight);
+    }
 
     public readonly struct Scope : IDisposable
     {

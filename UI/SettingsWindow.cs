@@ -2560,6 +2560,73 @@ public sealed class SettingsWindow
         ImGui.Separator();
         ImGui.Spacing();
 
+        ImGui.TextColored(_config.AccentColor, "Wheel Theme & Colors");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        int themeIdx = (int)_config.ThemePreset;
+        string[] themeNames =
+        [
+            WheelTheme.GetThemeName(WheelThemePreset.ObsidianGlass),
+            WheelTheme.GetThemeName(WheelThemePreset.FfxivHydaelyn),
+            WheelTheme.GetThemeName(WheelThemePreset.SolutionNine),
+            WheelTheme.GetThemeName(WheelThemePreset.FrostLight),
+            WheelTheme.GetThemeName(WheelThemePreset.SakuraPlum),
+            WheelTheme.GetThemeName(WheelThemePreset.StealthOutline),
+            WheelTheme.GetThemeName(WheelThemePreset.Custom),
+        ];
+        ImGui.SetNextItemWidth(250f);
+        if (ImGui.Combo("Wheel Theme##themePreset", ref themeIdx, themeNames, themeNames.Length))
+        {
+            _config.ThemePreset = (WheelThemePreset)themeIdx;
+            _saveConfig();
+        }
+        if (_config.ThemePreset != WheelThemePreset.Custom)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Apply Theme Accent"))
+            {
+                var pal = WheelTheme.ResolvePalette(_config);
+                _config.AccentColor = pal.RecommendedAccent;
+                _saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Set the Global Accent Color to this theme's signature accent color.");
+        }
+        else
+        {
+            ImGui.Spacing();
+            Vector4 cFill = _config.CustomSliceFill;
+            if (ImGui.ColorEdit4("Slice Base Fill##custFill", ref cFill, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoAlpha))
+            {
+                _config.CustomSliceFill = new Vector4(cFill.X, cFill.Y, cFill.Z, 1f);
+                _saveConfig();
+            }
+            ImGui.SameLine(0f, 14f);
+            Vector4 cHub = _config.CustomHubFill;
+            if (ImGui.ColorEdit4("Center Hub##custHub", ref cHub, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoAlpha))
+            {
+                _config.CustomHubFill = new Vector4(cHub.X, cHub.Y, cHub.Z, 1f);
+                _saveConfig();
+            }
+            ImGui.SameLine(0f, 14f);
+            Vector4 cBorder = _config.CustomBorderColor;
+            if (ImGui.ColorEdit4("Border##custBorder", ref cBorder, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.AlphaBar))
+            {
+                _config.CustomBorderColor = cBorder;
+                _saveConfig();
+            }
+            ImGui.SameLine(0f, 14f);
+            Vector4 cText = _config.CustomTextColor;
+            if (ImGui.ColorEdit4("Text##custText", ref cText, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoAlpha))
+            {
+                _config.CustomTextColor = new Vector4(cText.X, cText.Y, cText.Z, 1f);
+                _saveConfig();
+            }
+        }
+
+        ImGui.Spacing();
+
         Vector4 accent = _config.AccentColor;
         if (ImGui.ColorEdit4("Accent Color", ref accent, ImGuiColorEditFlags.NoAlpha | ImGuiColorEditFlags.NoInputs))
         {

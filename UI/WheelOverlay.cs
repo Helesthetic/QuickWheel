@@ -608,12 +608,14 @@ public sealed class WheelOverlay
         float radiusRatio = radiusOverride > 0f ? radiusOverride / MathF.Max(1f, config.OuterRadius) : 1f;
         float rOuterBase = config.OuterRadius * radiusRatio * scaleFactor;
         float rInnerBase = config.InnerRadius * radiusRatio * scaleFactor;
+        var pal = WheelTheme.ResolvePalette(config);
         float bgAlpha = config.BackgroundOpacity * alphaFactor;
 
-        // 1. Soft Ambient Dark Halo (3 lightweight concentric rings)
-        dl.AddCircleFilled(center, rOuterBase + 16f * radiusRatio, WheelTheme.ToU32(0.02f, 0.025f, 0.04f, 0.14f * alphaFactor), 64);
-        dl.AddCircleFilled(center, rOuterBase + 8f * radiusRatio,  WheelTheme.ToU32(0.02f, 0.025f, 0.04f, 0.24f * alphaFactor), 64);
-        dl.AddCircleFilled(center, rOuterBase + 2f * radiusRatio,  WheelTheme.ToU32(0.03f, 0.035f, 0.055f, 0.34f * alphaFactor), 64);
+        // 1. Soft Ambient Halo (3 lightweight concentric rings)
+        float haloMul = pal.IsLight ? 0.45f : (pal.FillAlphaMul < 0.5f ? 0.35f : 1.0f);
+        dl.AddCircleFilled(center, rOuterBase + 16f * radiusRatio, WheelTheme.ToU32(0.02f, 0.025f, 0.04f, 0.14f * haloMul * alphaFactor), 64);
+        dl.AddCircleFilled(center, rOuterBase + 8f * radiusRatio,  WheelTheme.ToU32(0.02f, 0.025f, 0.04f, 0.24f * haloMul * alphaFactor), 64);
+        dl.AddCircleFilled(center, rOuterBase + 2f * radiusRatio,  WheelTheme.ToU32(0.03f, 0.035f, 0.055f, 0.34f * haloMul * alphaFactor), 64);
 
         float step = MathF.Tau / count;
         float halfGapRad = MathF.Min(step * 0.22f, config.SliceGapDeg * (MathF.PI / 180f) * 0.5f);
@@ -644,29 +646,30 @@ public sealed class WheelOverlay
             Vector4 sliceAccent = slot.UseCustomColor ? slot.CustomColor : ringAccent;
             bool available = invoker == null || invoker.IsSlotAvailable(slot, config);
 
-            // Base obsidian dark glass + subtle accent wash on hover
-            float fillR = 0.068f + sliceAccent.X * 0.24f * h;
-            float fillG = 0.078f + sliceAccent.Y * 0.24f * h;
-            float fillB = 0.106f + sliceAccent.Z * 0.24f * h;
-            float fillA = Math.Clamp(bgAlpha + 0.08f * h, 0f, 0.96f);
+            // Theme-aware glass slice fill + accent wash on hover
+            float wash = pal.HoverWash * h;
+            float fillR = pal.IsLight ? (pal.SliceFill.X * (1f - wash) + sliceAccent.X * wash) : (pal.SliceFill.X + sliceAccent.X * wash);
+            float fillG = pal.IsLight ? (pal.SliceFill.Y * (1f - wash) + sliceAccent.Y * wash) : (pal.SliceFill.Y + sliceAccent.Y * wash);
+            float fillB = pal.IsLight ? (pal.SliceFill.Z * (1f - wash) + sliceAccent.Z * wash) : (pal.SliceFill.Z + sliceAccent.Z * wash);
+            float fillA = Math.Clamp(bgAlpha * pal.FillAlphaMul + (pal.FillAlphaMul < 0.5f ? 0.24f : 0.08f) * h * alphaFactor, 0f, 0.96f);
 
             DrawAnnularWedgeFilled(dl, center, rIn, rOut, a0, a1, arcSegments,
                 WheelTheme.ToU32(fillR, fillG, fillB, fillA));
 
             // Subtle frosted top specular sheen along outer 22% band
-            float sheenAlpha = (0.045f + 0.09f * h) * alphaFactor;
+            float sheenAlpha = (pal.IsLight ? (0.14f + 0.10f * h) : (0.045f + 0.09f * h)) * alphaFactor;
             DrawAnnularWedgeFilled(dl, center, rOut - (rOut - rIn) * 0.22f, rOut, a0, a1, arcSegments,
                 WheelTheme.ToU32(
-                    0.78f + sliceAccent.X * 0.22f * h,
-                    0.85f + sliceAccent.Y * 0.15f * h,
-                    1.00f * (1f - 0.12f * h) + sliceAccent.Z * 0.12f * h,
+                    pal.IsLight ? 1f : (0.78f + sliceAccent.X * 0.22f * h),
+                    pal.IsLight ? 1f : (0.85f + sliceAccent.Y * 0.15f * h),
+                    pal.IsLight ? 1f : (1.00f * (1f - 0.12f * h) + sliceAccent.Z * 0.12f * h),
                     sheenAlpha));
 
             // Hairline border around wedge
             uint borderCol = isHovered
-                ? WheelTheme.ToU32(sliceAccent.X * 0.55f + 0.45f, sliceAccent.Y * 0.55f + 0.45f, sliceAccent.Z * 0.55f + 0.45f, 0.72f * alphaFactor)
-                : WheelTheme.ToU32(0.75f, 0.84f, 1.00f, 0.13f * alphaFactor);
-            DrawAnnularWedgeOutline(dl, center, rIn, rOut, a0, a1, arcSegments, borderCol, isHovered ? 1.4f : 1.0f);
+                ? WheelTheme.ToU32(sliceAccent.X * 0.55f + (pal.IsLight ? 0.0f : 0.45f), sliceAccent.Y * 0.55f + (pal.IsLight ? 0.0f : 0.45f), sliceAccent.Z * 0.55f + (pal.IsLight ? 0.0f : 0.45f), 0.78f * alphaFactor)
+                : WheelTheme.ToU32(pal.Border, alphaFactor);
+            DrawAnnularWedgeOutline(dl, center, rIn, rOut, a0, a1, arcSegments, borderCol, isHovered ? MathF.Max(1.4f, pal.BorderThickness + 0.35f) : pal.BorderThickness);
 
             // Crisp luminous accent arc along outer rim when hovered
             if (h > 0.03f)
@@ -691,11 +694,13 @@ public sealed class WheelOverlay
 
             float availMul = available ? 1.0f : 0.48f;
             uint fgCol = isHovered
-                ? WheelTheme.ToU32(1f, 1f, 1f, 1f * alphaFactor)
-                : WheelTheme.ToU32(0.90f, 0.93f, 0.98f, 0.90f * availMul * alphaFactor);
+                ? WheelTheme.ToU32(pal.HoverText, alphaFactor)
+                : WheelTheme.ToU32(pal.Text, availMul * alphaFactor);
             uint iconCol = isHovered
-                ? WheelTheme.ToU32(sliceAccent.X * 0.35f + 0.65f, sliceAccent.Y * 0.35f + 0.65f, sliceAccent.Z * 0.35f + 0.65f, alphaFactor)
-                : WheelTheme.ToU32(0.84f, 0.88f, 0.96f, 0.86f * availMul * alphaFactor);
+                ? (pal.IsLight
+                    ? WheelTheme.ToU32(sliceAccent, alphaFactor)
+                    : WheelTheme.ToU32(sliceAccent.X * 0.35f + 0.65f, sliceAccent.Y * 0.35f + 0.65f, sliceAccent.Z * 0.35f + 0.65f, alphaFactor))
+                : WheelTheme.ToU32(pal.Text, 0.92f * availMul * alphaFactor);
 
             bool drawIcon = config.ShowIcons && radiusRatio >= 0.55f;
             bool drawLabel = config.ShowLabels && radiusRatio >= 0.62f;
@@ -735,10 +740,10 @@ public sealed class WheelOverlay
             }
         }
 
-        // 4. Minimalist Dark Glass Center Hub
+        // 4. Center Hub
         float rHub = MathF.Max(16f, rInnerBase - 4f * radiusRatio);
-        dl.AddCircleFilled(center, rHub, WheelTheme.ToU32(0.055f, 0.064f, 0.088f, Math.Clamp(bgAlpha + 0.06f, 0f, 0.96f)), 48);
-        dl.AddCircle(center, rHub, WheelTheme.ToU32(0.76f, 0.85f, 1.00f, 0.16f * alphaFactor), 48, 1.1f);
+        dl.AddCircleFilled(center, rHub, WheelTheme.ToU32(pal.HubFill, Math.Clamp(bgAlpha * pal.HubAlphaMul + 0.06f, 0f, 0.96f)), 48);
+        dl.AddCircle(center, rHub, WheelTheme.ToU32(pal.Border, 1.15f * alphaFactor), 48, MathF.Max(1.1f, pal.BorderThickness));
 
         // 5. Subtle Flick Guide (translucent directional guide line + tip dot when flicking cursor)
         if (config.ShowFlickGuide && pointerPos.HasValue && hoveredIndex >= 0 && hoveredIndex < count)
@@ -778,8 +783,8 @@ public sealed class WheelOverlay
             if (hoveredIndex >= 0 && hoveredIndex < count)
             {
                 var hovSlot = page.Slots[hoveredIndex];
-                uint titleCol = WheelTheme.ToU32(0.97f, 0.98f, 1.00f, alphaFactor);
-                uint subCol = WheelTheme.ToU32(0.64f, 0.70f, 0.80f, 0.88f * alphaFactor);
+                uint titleCol = WheelTheme.ToU32(pal.HoverText, alphaFactor);
+                uint subCol = WheelTheme.ToU32(pal.SubText, alphaFactor);
 
                 DrawCenteredTruncatedText(dl, hovSlot.Label, center + new Vector2(0f, -6f * radiusRatio), titleCol, rHub * 1.75f, hubTextScale);
 
@@ -789,14 +794,14 @@ public sealed class WheelOverlay
                 uint effectiveSubCol = hovSlot.ActionType == WheelActionType.Teleport
                     ? (sub.Contains("Free", StringComparison.OrdinalIgnoreCase)
                         ? WheelTheme.ToU32(WheelTheme.OnlineDot, alphaFactor)
-                        : WheelTheme.ToU32(WheelTheme.GilYellow, alphaFactor))
+                        : WheelTheme.ToU32(pal.GilColor, alphaFactor))
                     : subCol;
                 DrawCenteredTruncatedText(dl, sub, center + new Vector2(0f, 9.5f * radiusRatio), effectiveSubCol, rHub * 1.65f, hubTextScale * 0.88f);
             }
             else
             {
-                uint titleCol = WheelTheme.ToU32(0.90f, 0.93f, 0.98f, 0.92f * alphaFactor);
-                uint subCol = WheelTheme.ToU32(0.58f, 0.64f, 0.75f, 0.78f * alphaFactor);
+                uint titleCol = WheelTheme.ToU32(pal.Text, alphaFactor);
+                uint subCol = WheelTheme.ToU32(pal.SubText, 0.90f * alphaFactor);
 
                 float pageYOffset = config.Pages.Count > 1 ? -9f : -4f;
                 DrawCenteredTruncatedText(dl, page.Name, center + new Vector2(0f, pageYOffset * radiusRatio), titleCol, rHub * 1.70f, hubTextScale);
@@ -1691,6 +1696,7 @@ public sealed class WheelOverlay
         float rMid = config.OuterRadius * radiusRatio * scaleFactor;
         float rOuterIn = (config.OuterRadius + AtlasOuterRingGap) * radiusRatio * scaleFactor;
         float rOuterOutFull = (config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth) * radiusRatio * scaleFactor;
+        var pal = WheelTheme.ResolvePalette(config);
         float bgAlpha = config.BackgroundOpacity * ease;
 
         Vector4 aetherAccent = accentOverride ?? new Vector4(0.32f, 0.88f, 1.00f, 1.00f);
@@ -1703,8 +1709,9 @@ public sealed class WheelOverlay
         float haloR = (outerRegIdx >= 0 && outerEase > 0.05f)
             ? rMid + (rOuterOutFull - rMid) * outerEase
             : rMid;
-        dl.AddCircleFilled(center, haloR + 14f * radiusRatio, WheelTheme.ToU32(0.018f, 0.024f, 0.042f, 0.16f * ease), 72);
-        dl.AddCircleFilled(center, haloR + 5f * radiusRatio,  WheelTheme.ToU32(0.022f, 0.030f, 0.050f, 0.28f * ease), 72);
+        float haloMul = pal.IsLight ? 0.45f : (pal.FillAlphaMul < 0.5f ? 0.35f : 1.0f);
+        dl.AddCircleFilled(center, haloR + 14f * radiusRatio, WheelTheme.ToU32(0.018f, 0.024f, 0.042f, 0.16f * haloMul * ease), 72);
+        dl.AddCircleFilled(center, haloR + 5f * radiusRatio,  WheelTheme.ToU32(0.022f, 0.030f, 0.050f, 0.28f * haloMul * ease), 72);
 
         int regCount = regions.Count;
         float fontAutoScale = radiusRatio > 1f
@@ -1741,22 +1748,23 @@ public sealed class WheelOverlay
 
                     float rSliceOut = rOOut + 6f * radiusRatio * h;
 
-                    float fillR = 0.056f + outerAccent.X * 0.24f * h;
-                    float fillG = 0.070f + outerAccent.Y * 0.24f * h;
-                    float fillB = 0.105f + outerAccent.Z * 0.24f * h;
-                    float fillA = Math.Clamp((config.BackgroundOpacity + 0.06f * h) * oAlpha, 0f, 0.96f);
+                    float wash = pal.HoverWash * h;
+                    float fillR = pal.IsLight ? (pal.SliceFill.X * (1f - wash) + outerAccent.X * wash) : (pal.SliceFill.X * 0.92f + outerAccent.X * wash);
+                    float fillG = pal.IsLight ? (pal.SliceFill.Y * (1f - wash) + outerAccent.Y * wash) : (pal.SliceFill.Y * 0.92f + outerAccent.Y * wash);
+                    float fillB = pal.IsLight ? (pal.SliceFill.Z * (1f - wash) + outerAccent.Z * wash) : (pal.SliceFill.Z * 0.96f + outerAccent.Z * wash);
+                    float fillA = Math.Clamp((config.BackgroundOpacity * pal.FillAlphaMul + (pal.FillAlphaMul < 0.5f ? 0.24f : 0.06f) * h) * oAlpha, 0f, 0.96f);
 
                     DrawAnnularWedgeFilled(dl, center, rOIn, rSliceOut, a0, a1, oSegs,
                         WheelTheme.ToU32(fillR, fillG, fillB, fillA));
 
                     // Frosted specular rim
                     DrawAnnularWedgeFilled(dl, center, rSliceOut - (rSliceOut - rOIn) * 0.20f, rSliceOut, a0, a1, oSegs,
-                        WheelTheme.ToU32(0.70f + 0.30f * h, 0.90f, 1.00f, (0.045f + 0.09f * h) * oAlpha));
+                        WheelTheme.ToU32(pal.IsLight ? 1f : (0.70f + 0.30f * h), pal.IsLight ? 1f : 0.90f, 1.00f, (0.045f + 0.09f * h) * oAlpha));
 
                     uint borderCol = isHov
-                        ? WheelTheme.ToU32(outerAccent, 0.85f * oAlpha)
-                        : WheelTheme.ToU32(outerAccent.X * 0.45f + 0.45f, outerAccent.Y * 0.45f + 0.45f, outerAccent.Z * 0.45f + 0.45f, 0.18f * oAlpha);
-                    DrawAnnularWedgeOutline(dl, center, rOIn, rSliceOut, a0, a1, oSegs, borderCol, isHov ? 1.5f : 1.0f);
+                        ? WheelTheme.ToU32(outerAccent, 0.88f * oAlpha)
+                        : WheelTheme.ToU32(pal.Border, 1.1f * oAlpha);
+                    DrawAnnularWedgeOutline(dl, center, rOIn, rSliceOut, a0, a1, oSegs, borderCol, isHov ? MathF.Max(1.5f, pal.BorderThickness + 0.35f) : pal.BorderThickness);
 
                     if (h > 0.03f)
                     {
@@ -1767,8 +1775,8 @@ public sealed class WheelOverlay
                     float rContent = rOIn + (rSliceOut - rOIn) * 0.50f;
                     Vector2 pos = center + new Vector2(MathF.Cos(aMid), MathF.Sin(aMid)) * rContent;
                     uint fgCol = isHov
-                        ? WheelTheme.ToU32(1f, 1f, 1f, oAlpha)
-                        : WheelTheme.ToU32(0.88f, 0.94f, 1.00f, 0.92f * oAlpha);
+                        ? WheelTheme.ToU32(pal.HoverText, oAlpha)
+                        : WheelTheme.ToU32(pal.Text, oAlpha);
 
                     float maxW = ComputeMaxLabelWidth(rContent, oStep, aCount);
                     if (radiusRatio >= 0.55f)
@@ -1801,7 +1809,7 @@ public sealed class WheelOverlay
                                     DrawCenteredTruncatedText(dl, est.ShortLabel, pos + new Vector2(0f, -1.0f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.92f);
                                     uint costCol = est.GilCost == 0
                                         ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
-                                        : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
+                                        : WheelTheme.ToU32(pal.GilColor, (0.88f + 0.12f * h) * oAlpha);
                                     DrawCenteredTruncatedText(dl, est.CostText, pos + new Vector2(0f, 12.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
                                 }
                                 else
@@ -1809,7 +1817,7 @@ public sealed class WheelOverlay
                                     DrawCenteredTruncatedText(dl, est.ShortLabel, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
                                     uint costCol = est.GilCost == 0
                                         ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
-                                        : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
+                                        : WheelTheme.ToU32(pal.GilColor, (0.88f + 0.12f * h) * oAlpha);
                                     DrawCenteredTruncatedText(dl, est.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
                                 }
                             }
@@ -1856,7 +1864,7 @@ public sealed class WheelOverlay
                             DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
                             uint costCol = aeth.GilCost == 0
                                 ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
-                                : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
+                                : WheelTheme.ToU32(pal.GilColor, (0.88f + 0.12f * h) * oAlpha);
                             DrawCenteredTruncatedText(dl, aeth.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
                         }
                     }
@@ -1893,10 +1901,13 @@ public sealed class WheelOverlay
                 float rIn = rInner + 1.5f * radiusRatio;
                 float rOut = rMid + (isLocked && hoveredAethIdx < 0 ? 3.5f * radiusRatio * h : 0f);
 
-                float fillR = isMuted ? 0.052f : (0.068f + regAccent.X * 0.24f * h);
-                float fillG = isMuted ? 0.058f : (0.078f + regAccent.Y * 0.24f * h);
-                float fillB = isMuted ? 0.074f : (0.106f + regAccent.Z * 0.24f * h);
-                float fillA = isMuted ? Math.Clamp(bgAlpha * 0.72f, 0f, 0.85f) : Math.Clamp(bgAlpha + 0.08f * h, 0f, 0.96f);
+                float wash = pal.HoverWash * h;
+                float fillR = isMuted ? pal.SliceFill.X * 0.85f : (pal.IsLight ? (pal.SliceFill.X * (1f - wash) + regAccent.X * wash) : (pal.SliceFill.X + regAccent.X * wash));
+                float fillG = isMuted ? pal.SliceFill.Y * 0.85f : (pal.IsLight ? (pal.SliceFill.Y * (1f - wash) + regAccent.Y * wash) : (pal.SliceFill.Y + regAccent.Y * wash));
+                float fillB = isMuted ? pal.SliceFill.Z * 0.85f : (pal.IsLight ? (pal.SliceFill.Z * (1f - wash) + regAccent.Z * wash) : (pal.SliceFill.Z + regAccent.Z * wash));
+                float fillA = isMuted
+                    ? Math.Clamp(bgAlpha * pal.FillAlphaMul * 0.72f, 0f, 0.85f)
+                    : Math.Clamp(bgAlpha * pal.FillAlphaMul + (pal.FillAlphaMul < 0.5f ? 0.24f : 0.08f) * h * ease, 0f, 0.96f);
 
                 DrawAnnularWedgeFilled(dl, center, rIn, rOut, a0, a1, rSegs,
                     WheelTheme.ToU32(fillR, fillG, fillB, fillA));
@@ -1904,9 +1915,9 @@ public sealed class WheelOverlay
                 uint borderCol = isMuted
                     ? WheelTheme.ToU32(0.50f, 0.54f, 0.62f, (i == hoveredMutedIdx ? 0.24f : 0.09f) * ease)
                     : (isLocked
-                        ? WheelTheme.ToU32(regAccent, 0.85f * ease)
-                        : WheelTheme.ToU32(0.75f, 0.84f, 1.00f, 0.14f * ease));
-                DrawAnnularWedgeOutline(dl, center, rIn, rOut, a0, a1, rSegs, borderCol, isLocked ? 1.5f : 1.0f);
+                        ? WheelTheme.ToU32(regAccent, 0.88f * ease)
+                        : WheelTheme.ToU32(pal.Border, ease));
+                DrawAnnularWedgeOutline(dl, center, rIn, rOut, a0, a1, rSegs, borderCol, isLocked ? MathF.Max(1.5f, pal.BorderThickness + 0.35f) : pal.BorderThickness);
 
                 if (h > 0.03f)
                 {
@@ -1927,8 +1938,8 @@ public sealed class WheelOverlay
                 uint fgCol = isMuted
                     ? WheelTheme.ToU32(0.55f, 0.59f, 0.66f, 0.44f * ease)
                     : (isLocked
-                        ? WheelTheme.ToU32(1f, 1f, 1f, ease)
-                        : WheelTheme.ToU32(0.88f, 0.92f, 0.98f, 0.88f * ease));
+                        ? WheelTheme.ToU32(pal.HoverText, ease)
+                        : WheelTheme.ToU32(pal.Text, ease));
 
                 Dalamud.Interface.Textures.TextureWraps.IDalamudTextureWrap? wrap = null;
                 bool hasGameIcon = config.ShowIcons && radiusRatio >= 0.50f && reg.IconId > 0 &&
@@ -1977,8 +1988,8 @@ public sealed class WheelOverlay
 
         // 4. Center Hub
         float rHub = MathF.Max(16f, rInner - 4f * radiusRatio);
-        dl.AddCircleFilled(center, rHub, WheelTheme.ToU32(0.052f, 0.062f, 0.088f, Math.Clamp(bgAlpha + 0.07f, 0f, 0.96f)), 48);
-        dl.AddCircle(center, rHub, WheelTheme.ToU32(0.68f, 0.88f, 1.00f, 0.20f * ease), 48, 1.1f);
+        dl.AddCircleFilled(center, rHub, WheelTheme.ToU32(pal.HubFill, Math.Clamp(bgAlpha * pal.HubAlphaMul + 0.07f, 0f, 0.96f)), 48);
+        dl.AddCircle(center, rHub, WheelTheme.ToU32(pal.Border, 1.25f * ease), 48, MathF.Max(1.1f, pal.BorderThickness));
 
         // 5. Subtle Flick Guide
         if (config.ShowFlickGuide && pointerPos.HasValue && lockedRegionIdx >= 0)
@@ -2000,8 +2011,8 @@ public sealed class WheelOverlay
         if (config.ShowCenterInfo && radiusRatio >= 0.52f)
         {
             float hubScale = Math.Clamp(effectiveLabelScale, 0.74f, 1.08f);
-            uint titleCol = WheelTheme.ToU32(0.97f, 0.99f, 1.00f, ease);
-            uint subCol = WheelTheme.ToU32(0.62f, 0.74f, 0.86f, 0.90f * ease);
+            uint titleCol = WheelTheme.ToU32(pal.HoverText, ease);
+            uint subCol = WheelTheme.ToU32(pal.SubText, ease);
 
             if (lockedRegionIdx >= 0 && lockedRegionIdx < regCount &&
                 hoveredAethIdx >= 0 && hoveredAethIdx < regions[lockedRegionIdx].ItemCount)
@@ -2015,7 +2026,7 @@ public sealed class WheelOverlay
                         var est = estates[hoveredAethIdx];
                         DrawCenteredTruncatedText(dl, est.ShortLabel, center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.78f, hubScale);
                         DrawCenteredTruncatedText(dl, est.CostText, center + new Vector2(0f, 9f * radiusRatio),
-                            est.GilCost == 0 ? WheelTheme.ToU32(WheelTheme.OnlineDot, ease) : WheelTheme.ToU32(WheelTheme.GilYellow, ease), rHub * 1.65f, hubScale * 0.88f);
+                            est.GilCost == 0 ? WheelTheme.ToU32(WheelTheme.OnlineDot, ease) : WheelTheme.ToU32(pal.GilColor, ease), rHub * 1.65f, hubScale * 0.88f);
                     }
                     else
                     {

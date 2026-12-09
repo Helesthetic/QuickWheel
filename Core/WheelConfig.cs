@@ -30,6 +30,17 @@ public enum WheelSpawnOrigin
     ScreenCenter = 1,
 }
 
+public enum WheelThemePreset
+{
+    ObsidianGlass = 0,
+    FfxivHydaelyn = 1,
+    SolutionNine = 2,
+    FrostLight = 3,
+    SakuraPlum = 4,
+    StealthOutline = 5,
+    Custom = 6,
+}
+
 [Serializable]
 public sealed class WheelComboStep
 {
@@ -242,7 +253,12 @@ public sealed class WheelConfig : IPluginConfiguration
     public bool EnableUiSounds { get; set; } = true;
     public int ActivePageIndex { get; set; }
 
-    // Visuals (Minimalist Dark Glass)
+    // Visuals (Minimalist Dark Glass + Themes)
+    public WheelThemePreset ThemePreset { get; set; } = WheelThemePreset.ObsidianGlass;
+    public Vector4 CustomSliceFill { get; set; } = new(0.067f, 0.078f, 0.106f, 1.00f);
+    public Vector4 CustomHubFill { get; set; } = new(0.055f, 0.063f, 0.086f, 1.00f);
+    public Vector4 CustomBorderColor { get; set; } = new(0.750f, 0.840f, 1.000f, 0.22f);
+    public Vector4 CustomTextColor { get; set; } = new(0.900f, 0.920f, 0.960f, 1.00f);
     public bool AutoScaleResolution { get; set; } = true;
     public float OuterRadius { get; set; } = 156f;
     public float InnerRadius { get; set; } = 52f;
