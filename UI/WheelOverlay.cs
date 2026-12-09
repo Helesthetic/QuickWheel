@@ -26,6 +26,22 @@ public sealed class WheelOverlay
     private float _hoverSwitchCooldown;
     private readonly float[] _hoverAnims = new float[16];
 
+    // Concentric 2-Ring Teleport Atlas state
+    private int _atlasSubPage;
+    private int _atlasLockedRegionIdx = -1;
+    private int _atlasPendingRegionIdx = -1;
+    private float _atlasPendingTimer;
+    private bool _atlasPointerInOuter;
+    private int _atlasHoveredAethIdx = -1;
+    private int _atlasPrevHoveredAethIdx = -1;
+    private float _atlasOuterAnim;
+    private readonly float[] _atlasInnerHoverAnims = new float[16];
+    private readonly float[] _atlasOuterHoverAnims = new float[16];
+    private readonly List<TeleportRegionGroup> _atlasVisibleRegions = [];
+
+    public const float AtlasOuterRingGap = 7f;
+    public const float AtlasOuterRingWidth = 92f;
+
     public bool IsOpen => _isOpen;
     public int CurrentPageIndex => _currentPageIndex;
 
@@ -42,28 +58,50 @@ public sealed class WheelOverlay
 
         if (forcedPageIndex >= 0 && forcedPageIndex < config.Pages.Count)
             _currentPageIndex = forcedPageIndex;
-        else if (config.AutoSwitchGposePage && isGpose && config.GposePageIndex >= 0 && config.GposePageIndex < config.Pages.Count)
+        else if (config.AutoSwitchGposePage && isGpose && config.GposePageIndex >= 0 && config.GposePageIndex < config.Pages.Count && !config.Pages[config.GposePageIndex].DisableInGpose)
             _currentPageIndex = config.GposePageIndex;
-        else if (config.RememberLastPage && config.ActivePageIndex >= 0 && config.ActivePageIndex < config.Pages.Count)
+        else if (config.RememberLastPage && config.ActivePageIndex >= 0 && config.ActivePageIndex < config.Pages.Count && (!isGpose || !config.Pages[config.ActivePageIndex].DisableInGpose))
             _currentPageIndex = config.ActivePageIndex;
         else
             _currentPageIndex = 0;
 
+        if (isGpose && forcedPageIndex < 0 && _currentPageIndex < config.Pages.Count && config.Pages[_currentPageIndex].DisableInGpose)
+        {
+            int fallback = config.Pages.FindIndex(p => !p.DisableInGpose);
+            if (fallback >= 0)
+                _currentPageIndex = fallback;
+        }
+
         var vp = ImGui.GetMainViewport();
-        float pad = config.OuterRadius + 24f;
+        var activePage = GetActivePage(config);
+        bool isAtlas = activePage is { IsTeleportAtlas: true } or { IsFriendAtlas: true };
+        float pad = isAtlas
+            ? config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth + 20f
+            : config.OuterRadius + 24f;
         Vector2 rawCenter = config.SpawnOrigin == WheelSpawnOrigin.AtCursor
             ? ImGui.GetMousePos()
             : vp.Pos + vp.Size * 0.5f;
 
+        float halfW = MathF.Min(pad, vp.Size.X * 0.5f);
+        float halfH = MathF.Min(pad, vp.Size.Y * 0.5f);
         _center = new Vector2(
-            Math.Clamp(rawCenter.X, vp.Pos.X + pad, vp.Pos.X + MathF.Max(pad, vp.Size.X - pad)),
-            Math.Clamp(rawCenter.Y, vp.Pos.Y + pad, vp.Pos.Y + MathF.Max(pad, vp.Size.Y - pad)));
+            Math.Clamp(rawCenter.X, vp.Pos.X + halfW, vp.Pos.X + MathF.Max(halfW, vp.Size.X - halfW)),
+            Math.Clamp(rawCenter.Y, vp.Pos.Y + halfH, vp.Pos.Y + MathF.Max(halfH, vp.Size.Y - halfH)));
 
         _hoveredIndex = -1;
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
         _hoverSwitchCooldown = 0.20f;
+        _atlasLockedRegionIdx = -1;
+        _atlasPendingRegionIdx = -1;
+        _atlasPendingTimer = 0f;
+        _atlasPointerInOuter = false;
+        _atlasHoveredAethIdx = -1;
+        _atlasPrevHoveredAethIdx = -1;
+        _atlasOuterAnim = 0f;
         Array.Clear(_hoverAnims);
+        Array.Clear(_atlasInnerHoverAnims);
+        Array.Clear(_atlasOuterHoverAnims);
         _openAnim = config.AnimationSpeed <= 0.01f ? 1f : 0.08f;
         _isOpen = true;
     }
@@ -77,6 +115,12 @@ public sealed class WheelOverlay
         _hoveredIndex = -1;
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
+        _atlasLockedRegionIdx = -1;
+        _atlasPendingRegionIdx = -1;
+        _atlasPendingTimer = 0f;
+        _atlasPointerInOuter = false;
+        _atlasHoveredAethIdx = -1;
+        _atlasPrevHoveredAethIdx = -1;
     }
 
     public void SwitchPage(WheelConfig config, int newPageIndex, bool playSound = false)
@@ -91,9 +135,30 @@ public sealed class WheelOverlay
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
         _hoverSwitchCooldown = 0.42f; // Prevent accidental immediate bounce-back
+        _atlasLockedRegionIdx = -1;
+        _atlasPendingRegionIdx = -1;
+        _atlasPendingTimer = 0f;
+        _atlasPointerInOuter = false;
+        _atlasHoveredAethIdx = -1;
+        _atlasPrevHoveredAethIdx = -1;
+        _atlasOuterAnim = 0f;
         Array.Clear(_hoverAnims);
+        Array.Clear(_atlasInnerHoverAnims);
+        Array.Clear(_atlasOuterHoverAnims);
         if (config.AnimationSpeed > 0.01f)
             _openAnim = MathF.Min(_openAnim, 0.58f);
+
+        // Re-clamp center if switching into an Atlas ring near screen edge
+        if (config.Pages[wrapped].IsTeleportAtlas || config.Pages[wrapped].IsFriendAtlas)
+        {
+            var vp = ImGui.GetMainViewport();
+            float pad = config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth + 20f;
+            float halfW = MathF.Min(pad, vp.Size.X * 0.5f);
+            float halfH = MathF.Min(pad, vp.Size.Y * 0.5f);
+            _center = new Vector2(
+                Math.Clamp(_center.X, vp.Pos.X + halfW, vp.Pos.X + MathF.Max(halfW, vp.Size.X - halfW)),
+                Math.Clamp(_center.Y, vp.Pos.Y + halfH, vp.Pos.Y + MathF.Max(halfH, vp.Size.Y - halfH)));
+        }
 
         if (playSound)
             _invoker.GameBridge.PlayUiSound(GameBridge.SoundSwitchRing, config.EnableUiSounds);
@@ -101,7 +166,7 @@ public sealed class WheelOverlay
 
     /// <summary>
     /// Called when the user releases the hold-to-open hotkey.
-    /// Executes the hovered slice (if any) and closes the wheel.
+    /// Executes the hovered slice (or Outer Ring Aetheryte in Atlas mode) and closes the wheel.
     /// </summary>
     public void ConfirmAndClose(WheelConfig config)
     {
@@ -109,6 +174,77 @@ public sealed class WheelOverlay
             return;
 
         var page = GetActivePage(config);
+
+        if (page is { IsTeleportAtlas: true } or { IsFriendAtlas: true })
+        {
+            int regIdx = _atlasLockedRegionIdx;
+            int itemIdx = _atlasHoveredAethIdx;
+            AetheryteSnapshot? chosenAeth = null;
+            AtlasFriendEntry? chosenFriend = null;
+            AtlasFriendEntry? chosenDetailOwner = null;
+            CachedFriendEstate? chosenDetailEstate = null;
+            bool chosenDetailNeedsScan = false;
+
+            if (regIdx >= 0 && regIdx < _atlasVisibleRegions.Count)
+            {
+                var reg = _atlasVisibleRegions[regIdx];
+                if (reg.IsFriendEstateDetail && reg.FriendOwner != null)
+                {
+                    if (reg.FriendOwner.CachedEstates.Count > 0)
+                    {
+                        if (itemIdx >= 0 && itemIdx < reg.FriendOwner.CachedEstates.Count)
+                        {
+                            chosenDetailOwner = reg.FriendOwner;
+                            chosenDetailEstate = reg.FriendOwner.CachedEstates[itemIdx];
+                        }
+                    }
+                    else if (itemIdx == 0)
+                    {
+                        chosenDetailOwner = reg.FriendOwner;
+                        chosenDetailNeedsScan = true;
+                    }
+                }
+                else if (reg.IsFriendsGroup)
+                {
+                    if (itemIdx >= 0 && itemIdx < reg.Friends.Count)
+                        chosenFriend = reg.Friends[itemIdx];
+                }
+                else if (itemIdx >= 0 && itemIdx < reg.Aetherytes.Count)
+                {
+                    chosenAeth = reg.Aetherytes[itemIdx];
+                }
+            }
+
+            Close();
+
+            if (chosenDetailOwner != null && chosenDetailEstate != null)
+            {
+                _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
+                _invoker.FriendBridge.ExecuteFriendEstate(chosenDetailOwner, chosenDetailEstate);
+            }
+            else if (chosenDetailOwner != null && chosenDetailNeedsScan)
+            {
+                _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
+                _invoker.FriendBridge.OpenAndObserveFriend(chosenDetailOwner);
+            }
+            else if (chosenFriend != null)
+            {
+                _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
+                string label = string.IsNullOrWhiteSpace(chosenFriend.Label) ? chosenFriend.Name : chosenFriend.Label;
+                _invoker.GameBridge.ExecuteFriendEstateTeleport(chosenFriend.ContentId, label);
+            }
+            else if (chosenAeth.HasValue)
+            {
+                _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
+                _invoker.GameBridge.ExecuteTeleport(chosenAeth.Value.AetheryteId, chosenAeth.Value.SubIndex, chosenAeth.Value.DisplayName);
+            }
+            else
+            {
+                _invoker.GameBridge.PlayUiSound(GameBridge.SoundCancel, config.EnableUiSounds);
+            }
+            return;
+        }
+
         int selected = _hoveredIndex;
         _isOpen = false;
         _hoveredIndex = -1;
@@ -130,7 +266,7 @@ public sealed class WheelOverlay
         }
     }
 
-    public void Draw(WheelConfig config, bool reducedMotion, Action saveConfig)
+    public void Draw(WheelConfig config, bool reducedMotion, bool isGpose, Action saveConfig)
     {
         if (!_isOpen && _openAnim <= 0.001f)
             return;
@@ -158,7 +294,19 @@ public sealed class WheelOverlay
         }
 
         var page = GetActivePage(config);
-        if (page == null || page.Slots.Count == 0)
+        if (page == null)
+        {
+            _isOpen = false;
+            return;
+        }
+
+        if (page.IsTeleportAtlas || page.IsFriendAtlas)
+        {
+            DrawTeleportAtlasOverlay(config, page, dt, reducedMotion, isGpose, saveConfig);
+            return;
+        }
+
+        if (page.Slots.Count == 0)
         {
             _isOpen = false;
             return;
@@ -237,18 +385,18 @@ public sealed class WheelOverlay
 
             if (ImGui.Begin("##QuickWheelOverlayCapture", capFlags))
             {
-                // Scroll wheel to cycle pages
+                // Scroll wheel to cycle pages (skipping rings disabled in GPose)
                 if (config.AllowScrollPageSwitch && config.Pages.Count > 1)
                 {
                     float wheelDelta = io.MouseWheel;
                     if (wheelDelta > 0.1f)
                     {
-                        SwitchPage(config, _currentPageIndex - 1, playSound: true);
+                        SwitchPageStep(config, -1, isGpose, playSound: true);
                         saveConfig();
                     }
                     else if (wheelDelta < -0.1f)
                     {
-                        SwitchPage(config, _currentPageIndex + 1, playSound: true);
+                        SwitchPageStep(config, +1, isGpose, playSound: true);
                         saveConfig();
                     }
                 }
@@ -489,7 +637,9 @@ public sealed class WheelOverlay
                 {
                     WheelActionType.SwitchPage  => WheelTheme.SwitchDot,
                     WheelActionType.MultiAction => sliceAccent,
-                    WheelActionType.GameCommand => new Vector4(0.68f, 0.58f, 1.00f, 1.00f),
+                    WheelActionType.GameCommand  => new Vector4(0.68f, 0.58f, 1.00f, 1.00f),
+                    WheelActionType.Teleport     => available ? new Vector4(0.28f, 0.90f, 1.00f, 1.00f) : WheelTheme.OfflineDot,
+                    WheelActionType.FriendEstate => available ? new Vector4(0.98f, 0.56f, 0.72f, 1.00f) : WheelTheme.OfflineDot,
                     _ => available ? WheelTheme.OnlineDot : WheelTheme.OfflineDot,
                 };
                 dl.AddCircleFilled(dotPos, 2.3f * radiusRatio, WheelTheme.ToU32(dotBase, (0.70f + 0.30f * h) * alphaFactor), 12);
@@ -547,7 +697,12 @@ public sealed class WheelOverlay
                 string sub = invoker != null
                     ? invoker.GetSlotCenterSubtitle(hovSlot)
                     : hovSlot.ActionType.ToString();
-                DrawCenteredTruncatedText(dl, sub, center + new Vector2(0f, 9.5f * radiusRatio), subCol, rHub * 1.65f, hubTextScale * 0.88f);
+                uint effectiveSubCol = hovSlot.ActionType == WheelActionType.Teleport
+                    ? (sub.Contains("Free", StringComparison.OrdinalIgnoreCase)
+                        ? WheelTheme.ToU32(WheelTheme.OnlineDot, alphaFactor)
+                        : WheelTheme.ToU32(WheelTheme.GilYellow, alphaFactor))
+                    : subCol;
+                DrawCenteredTruncatedText(dl, sub, center + new Vector2(0f, 9.5f * radiusRatio), effectiveSubCol, rHub * 1.65f, hubTextScale * 0.88f);
             }
             else
             {
@@ -769,6 +924,789 @@ public sealed class WheelOverlay
         }
         dl.PathStroke(col, ImDrawFlags.None, thickness);
     }
+
+    private void SwitchPageStep(WheelConfig config, int delta, bool isGpose, bool playSound)
+    {
+        int count = config.Pages.Count;
+        if (count <= 1)
+            return;
+
+        int next = _currentPageIndex;
+        for (int tries = 0; tries < count; tries++)
+        {
+            next = ((next + delta) % count + count) % count;
+            if (!isGpose || !config.Pages[next].DisableInGpose)
+            {
+                SwitchPage(config, next, playSound);
+                return;
+            }
+        }
+    }
+
+    private void DrawTeleportAtlasOverlay(
+        WheelConfig config,
+        WheelPage page,
+        float dt,
+        bool reducedMotion,
+        bool isGpose,
+        Action saveConfig)
+    {
+        int totalSubPages;
+        if (page.IsFriendAtlas)
+        {
+            totalSubPages = BuildFriendAtlasVisiblePage(config.AtlasFriends, ref _atlasSubPage, _atlasVisibleRegions);
+        }
+        else
+        {
+            var allRegions = _invoker.GameBridge.GetTeleportRegions(page.AtlasNewestFirst);
+            totalSubPages = BuildAtlasVisiblePage(allRegions, config.AtlasFriends, ref _atlasSubPage, _atlasVisibleRegions);
+        }
+
+        var io = ImGui.GetIO();
+        Vector2 mouse = io.MousePos;
+
+        float rInner = config.InnerRadius;
+        float rMid = config.OuterRadius;
+        float rOuterIn = rMid + AtlasOuterRingGap;
+        float rOuterOut = rOuterIn + AtlasOuterRingWidth;
+        float pendingSwitchProgress = 0f;
+
+        if (_isOpen)
+        {
+            if (ImGui.IsKeyPressed(ImGuiKey.Escape))
+            {
+                Close(config, playCancelSound: true);
+                return;
+            }
+
+            // 3-Zone Concentric Hit Test with Smart Region Lock + Hysteresis + Anti-Swipe Dwell Guard
+            Vector2 delta = mouse - _center;
+            float dist = delta.Length();
+            float innerSwitchThreshold = _atlasPointerInOuter ? MathF.Max(rInner + 16f, rMid - 14f) : (rMid + 4f);
+            int hoveredInnerRegion = -1;
+
+            if (dist < rInner * 0.88f)
+            {
+                // Center deadzone -> cancel selection
+                _atlasPointerInOuter = false;
+                _atlasHoveredAethIdx = -1;
+                _atlasPrevHoveredAethIdx = -1;
+                _atlasPendingRegionIdx = -1;
+                _atlasPendingTimer = 0f;
+            }
+            else if (dist < innerSwitchThreshold)
+            {
+                // Zone 2: Inner Region Ring
+                _atlasPointerInOuter = false;
+                _atlasHoveredAethIdx = -1;
+                _atlasPrevHoveredAethIdx = -1;
+
+                int regHit = HitTestSlice(_center, mouse, rInner * 0.88f, _atlasVisibleRegions.Count);
+                hoveredInnerRegion = regHit;
+
+                if (regHit >= 0)
+                {
+                    if (_atlasLockedRegionIdx < 0 || config.AtlasRegionSwitchDelayMs <= 0)
+                    {
+                        // First region selection (or guard disabled) -> Instant 0ms open
+                        if (regHit != _atlasLockedRegionIdx)
+                            SelectAtlasRegion(regHit, config, reducedMotion);
+                        _atlasPendingRegionIdx = -1;
+                        _atlasPendingTimer = 0f;
+                    }
+                    else if (regHit == _atlasLockedRegionIdx)
+                    {
+                        _atlasPendingRegionIdx = -1;
+                        _atlasPendingTimer = 0f;
+                    }
+                    else
+                    {
+                        // Outer ring is already open: require short dwell so fast cross-ring swipes never flip regions
+                        if (regHit != _atlasPendingRegionIdx)
+                        {
+                            _atlasPendingRegionIdx = regHit;
+                            _atlasPendingTimer = 0f;
+                        }
+
+                        float delaySec = Math.Clamp(config.AtlasRegionSwitchDelayMs, 0, 450) / 1000f;
+                        _atlasPendingTimer += dt;
+                        pendingSwitchProgress = delaySec > 0.001f ? Math.Clamp(_atlasPendingTimer / delaySec, 0f, 1f) : 1f;
+
+                        if (_atlasPendingTimer >= delaySec)
+                        {
+                            SelectAtlasRegion(regHit, config, reducedMotion);
+                            _atlasPendingRegionIdx = -1;
+                            _atlasPendingTimer = 0f;
+                            pendingSwitchProgress = 0f;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                // Zone 3: Outer Aetheryte Ring (Region stays LOCKED + swipe guard clears immediately)
+                _atlasPointerInOuter = true;
+                _atlasPendingRegionIdx = -1;
+                _atlasPendingTimer = 0f;
+
+                if (_atlasLockedRegionIdx < 0 && _atlasVisibleRegions.Count > 0)
+                {
+                    int initReg = HitTestSlice(_center, mouse, rInner * 0.88f, _atlasVisibleRegions.Count);
+                    if (initReg >= 0)
+                        SelectAtlasRegion(initReg, config, reducedMotion);
+                }
+
+                if (_atlasLockedRegionIdx >= 0 && _atlasLockedRegionIdx < _atlasVisibleRegions.Count)
+                {
+                    var lockedReg = _atlasVisibleRegions[_atlasLockedRegionIdx];
+                    _atlasHoveredAethIdx = HitTestSlice(_center, mouse, innerSwitchThreshold, lockedReg.ItemCount);
+                    if (_atlasHoveredAethIdx != _atlasPrevHoveredAethIdx)
+                    {
+                        if (_atlasHoveredAethIdx >= 0)
+                            _invoker.GameBridge.PlayUiSound(GameBridge.SoundHoverTick, config.EnableUiSounds);
+                        _atlasPrevHoveredAethIdx = _atlasHoveredAethIdx;
+                    }
+                }
+            }
+
+            // Capture mouse clicks & scroll wheel over the full 2-ring bounding area
+            float capRadius = rOuterOut + 24f;
+            ImGui.SetNextWindowPos(_center - new Vector2(capRadius, capRadius), ImGuiCond.Always);
+            ImGui.SetNextWindowSize(new Vector2(capRadius * 2f, capRadius * 2f), ImGuiCond.Always);
+
+            const ImGuiWindowFlags capFlags =
+                ImGuiWindowFlags.NoTitleBar |
+                ImGuiWindowFlags.NoResize |
+                ImGuiWindowFlags.NoMove |
+                ImGuiWindowFlags.NoScrollbar |
+                ImGuiWindowFlags.NoScrollWithMouse |
+                ImGuiWindowFlags.NoCollapse |
+                ImGuiWindowFlags.NoBackground |
+                ImGuiWindowFlags.NoSavedSettings |
+                ImGuiWindowFlags.NoFocusOnAppearing |
+                ImGuiWindowFlags.NoNav |
+                ImGuiWindowFlags.NoDocking;
+
+            if (ImGui.Begin("##QuickWheelAtlasCapture", capFlags))
+            {
+                // Scroll cycles Atlas region pages first; wraps into other QuickWheel rings if desired
+                if (config.AllowScrollPageSwitch)
+                {
+                    float wheelDelta = io.MouseWheel;
+                    if (wheelDelta > 0.1f)
+                    {
+                        if (totalSubPages > 1 && _atlasSubPage > 0)
+                        {
+                            _atlasSubPage--;
+                            ResetAtlasRegionSelection();
+                            _invoker.GameBridge.PlayUiSound(GameBridge.SoundSwitchRing, config.EnableUiSounds);
+                        }
+                        else if (config.Pages.Count > 1)
+                        {
+                            SwitchPageStep(config, -1, isGpose, playSound: true);
+                            saveConfig();
+                            ImGui.End();
+                            return;
+                        }
+                        else if (totalSubPages > 1)
+                        {
+                            _atlasSubPage = totalSubPages - 1;
+                            ResetAtlasRegionSelection();
+                            _invoker.GameBridge.PlayUiSound(GameBridge.SoundSwitchRing, config.EnableUiSounds);
+                        }
+                    }
+                    else if (wheelDelta < -0.1f)
+                    {
+                        if (totalSubPages > 1 && _atlasSubPage < totalSubPages - 1)
+                        {
+                            _atlasSubPage++;
+                            ResetAtlasRegionSelection();
+                            _invoker.GameBridge.PlayUiSound(GameBridge.SoundSwitchRing, config.EnableUiSounds);
+                        }
+                        else if (config.Pages.Count > 1)
+                        {
+                            SwitchPageStep(config, +1, isGpose, playSound: true);
+                            saveConfig();
+                            ImGui.End();
+                            return;
+                        }
+                        else if (totalSubPages > 1)
+                        {
+                            _atlasSubPage = 0;
+                            ResetAtlasRegionSelection();
+                            _invoker.GameBridge.PlayUiSound(GameBridge.SoundSwitchRing, config.EnableUiSounds);
+                        }
+                    }
+                }
+
+                if (config.CloseOnRightClick && ImGui.IsMouseClicked(ImGuiMouseButton.Right))
+                {
+                    Close(config, playCancelSound: true);
+                    ImGui.End();
+                    return;
+                }
+
+                if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+                {
+                    if (_atlasLockedRegionIdx >= 0 && _atlasLockedRegionIdx < _atlasVisibleRegions.Count &&
+                        _atlasHoveredAethIdx >= 0 && _atlasHoveredAethIdx < _atlasVisibleRegions[_atlasLockedRegionIdx].ItemCount)
+                    {
+                        var lockedReg = _atlasVisibleRegions[_atlasLockedRegionIdx];
+                        _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
+                        if (lockedReg.IsFriendEstateDetail && lockedReg.FriendOwner != null)
+                        {
+                            var owner = lockedReg.FriendOwner;
+                            if (owner.CachedEstates.Count > 0 && _atlasHoveredAethIdx < owner.CachedEstates.Count)
+                            {
+                                var est = owner.CachedEstates[_atlasHoveredAethIdx];
+                                Close();
+                                _invoker.FriendBridge.ExecuteFriendEstate(owner, est);
+                            }
+                            else
+                            {
+                                Close();
+                                _invoker.FriendBridge.OpenAndObserveFriend(owner);
+                            }
+                        }
+                        else if (lockedReg.IsFriendsGroup)
+                        {
+                            var chosenFriend = lockedReg.Friends[_atlasHoveredAethIdx];
+                            string label = string.IsNullOrWhiteSpace(chosenFriend.Label) ? chosenFriend.Name : chosenFriend.Label;
+                            Close();
+                            _invoker.GameBridge.ExecuteFriendEstateTeleport(chosenFriend.ContentId, label);
+                        }
+                        else
+                        {
+                            var chosen = lockedReg.Aetherytes[_atlasHoveredAethIdx];
+                            Close();
+                            _invoker.GameBridge.ExecuteTeleport(chosen.AetheryteId, chosen.SubIndex, chosen.DisplayName);
+                        }
+                        ImGui.End();
+                        return;
+                    }
+                    else if (hoveredInnerRegion >= 0 && hoveredInnerRegion != _atlasLockedRegionIdx)
+                    {
+                        // Instant region switch on left-click without waiting for dwell guard
+                        SelectAtlasRegion(hoveredInnerRegion, config, reducedMotion);
+                        _atlasPendingRegionIdx = -1;
+                        _atlasPendingTimer = 0f;
+                        pendingSwitchProgress = 0f;
+                    }
+                    else if (dist < rInner * 0.88f && config.ActivationMode == WheelActivationMode.Toggle)
+                    {
+                        Close(config, playCancelSound: true);
+                        ImGui.End();
+                        return;
+                    }
+                }
+            }
+            ImGui.End();
+        }
+
+        // Smooth animations for inner regions & blooming outer ring
+        float hoverRate = reducedMotion ? 100f : 18f;
+        for (int i = 0; i < Math.Min(_atlasVisibleRegions.Count, _atlasInnerHoverAnims.Length); i++)
+        {
+            float target = i == _atlasLockedRegionIdx ? 1f : 0f;
+            _atlasInnerHoverAnims[i] = Math.Clamp(_atlasInnerHoverAnims[i] + (target - _atlasInnerHoverAnims[i]) * MathF.Min(1f, dt * hoverRate), 0f, 1f);
+        }
+
+        if (_atlasLockedRegionIdx >= 0 && _atlasLockedRegionIdx < _atlasVisibleRegions.Count)
+        {
+            if (reducedMotion || config.AnimationSpeed <= 0.01f)
+                _atlasOuterAnim = 1f;
+            else
+                _atlasOuterAnim = MathF.Min(1f, _atlasOuterAnim + dt * MathF.Max(14f, config.AnimationSpeed * 1.15f));
+
+            int aCount = Math.Min(_atlasVisibleRegions[_atlasLockedRegionIdx].ItemCount, _atlasOuterHoverAnims.Length);
+            for (int i = 0; i < aCount; i++)
+            {
+                float target = i == _atlasHoveredAethIdx ? 1f : 0f;
+                _atlasOuterHoverAnims[i] = Math.Clamp(_atlasOuterHoverAnims[i] + (target - _atlasOuterHoverAnims[i]) * MathF.Min(1f, dt * hoverRate), 0f, 1f);
+            }
+        }
+        else
+        {
+            _atlasOuterAnim = MathF.Max(0f, _atlasOuterAnim - dt * 18f);
+        }
+
+        float inv = 1f - _openAnim;
+        float ease = 1f - inv * inv * inv;
+
+        float oInv = 1f - _atlasOuterAnim;
+        float outerEase = 1f - oInv * oInv * oInv;
+
+        var dl = ImGui.GetForegroundDrawList();
+        DrawTeleportAtlasVisual(
+            dl,
+            _center,
+            config,
+            page.Name,
+            _atlasVisibleRegions,
+            _atlasSubPage,
+            totalSubPages,
+            _atlasLockedRegionIdx,
+            _atlasHoveredAethIdx,
+            _atlasInnerHoverAnims,
+            _atlasOuterHoverAnims,
+            ease,
+            outerEase,
+            _invoker,
+            radiusOverride: -1f,
+            pointerPos: _isOpen ? mouse : null,
+            pendingRegionIdx: _atlasPendingRegionIdx,
+            pendingSwitchProgress: pendingSwitchProgress);
+    }
+
+    private void SelectAtlasRegion(int regIdx, WheelConfig config, bool reducedMotion)
+    {
+        _atlasLockedRegionIdx = regIdx;
+        _atlasHoveredAethIdx = -1;
+        _atlasPrevHoveredAethIdx = -1;
+        _atlasOuterAnim = reducedMotion ? 1f : 0.14f;
+        Array.Clear(_atlasOuterHoverAnims);
+        _invoker.GameBridge.PlayUiSound(GameBridge.SoundHoverTick, config.EnableUiSounds);
+    }
+
+    private void ResetAtlasRegionSelection()
+    {
+        _atlasLockedRegionIdx = -1;
+        _atlasPendingRegionIdx = -1;
+        _atlasPendingTimer = 0f;
+        _atlasPointerInOuter = false;
+        _atlasHoveredAethIdx = -1;
+        _atlasPrevHoveredAethIdx = -1;
+        _atlasOuterAnim = 0f;
+        Array.Clear(_atlasInnerHoverAnims);
+        Array.Clear(_atlasOuterHoverAnims);
+    }
+
+    /// <summary>
+    /// Builds Inner Ring slices for Dedicated Friend Atlas (1 slice per Friend; Outer Ring shows that friend's estates).
+    /// </summary>
+    public static int BuildFriendAtlasVisiblePage(
+        IReadOnlyList<AtlasFriendEntry>? atlasFriends,
+        ref int subPage,
+        List<TeleportRegionGroup> output)
+    {
+        output.Clear();
+        if (atlasFriends == null || atlasFriends.Count == 0)
+        {
+            subPage = 0;
+            return 1;
+        }
+
+        const int perPage = 10;
+        int totalPages = Math.Max(1, (atlasFriends.Count + perPage - 1) / perPage);
+        subPage = Math.Clamp(subPage, 0, totalPages - 1);
+
+        int start = subPage * perPage;
+        int end = Math.Min(atlasFriends.Count, start + perPage);
+        for (int i = start; i < end; i++)
+        {
+            var fr = atlasFriends[i];
+            string display = string.IsNullOrWhiteSpace(fr.Label) ? fr.Name : fr.Label;
+            output.Add(new TeleportRegionGroup
+            {
+                Name = display,
+                IconId = 66105u, // Social/Friend icon
+                IsFriendEstateDetail = true,
+                FriendOwner = fr,
+            });
+        }
+
+        return totalPages;
+    }
+
+    /// <summary>
+    /// Paginates regions to max 10 slices per Atlas page (pinning Home & Favs and optional Friends at top).
+    /// </summary>
+    public static int BuildAtlasVisiblePage(
+        IReadOnlyList<TeleportRegionGroup> allRegions,
+        IReadOnlyList<AtlasFriendEntry>? atlasFriends,
+        ref int subPage,
+        List<TeleportRegionGroup> output)
+    {
+        output.Clear();
+        bool hasFriends = atlasFriends != null && atlasFriends.Count > 0;
+
+        TeleportRegionGroup? friendsGroup = null;
+        if (hasFriends)
+        {
+            friendsGroup = new TeleportRegionGroup
+            {
+                Name = "Friends",
+                IconId = 66105u, // Party / Social icon
+                ExVersionId = 998u,
+                IsFriendsGroup = true,
+                Friends = atlasFriends!.Take(12).ToList(),
+            };
+        }
+
+        if (allRegions.Count == 0)
+        {
+            subPage = 0;
+            if (friendsGroup != null)
+                output.Add(friendsGroup);
+            return 1;
+        }
+
+        TeleportRegionGroup? pinnedHome = allRegions[0].IsHomeAndFavs ? allRegions[0] : null;
+        int startOffset = pinnedHome != null ? 1 : 0;
+        int pinnedCount = (pinnedHome != null ? 1 : 0) + (friendsGroup != null ? 1 : 0);
+        int regularCount = allRegions.Count - startOffset;
+        int perPage = Math.Max(1, 10 - pinnedCount);
+
+        int totalPages = Math.Max(1, (regularCount + perPage - 1) / perPage);
+        subPage = Math.Clamp(subPage, 0, totalPages - 1);
+
+        if (pinnedHome != null)
+            output.Add(pinnedHome);
+        if (friendsGroup != null)
+            output.Add(friendsGroup);
+
+        int sliceStart = startOffset + subPage * perPage;
+        int sliceEnd = Math.Min(allRegions.Count, sliceStart + perPage);
+        for (int i = sliceStart; i < sliceEnd; i++)
+            output.Add(allRegions[i]);
+
+        return totalPages;
+    }
+
+    public static void DrawTeleportAtlasVisual(
+        ImDrawListPtr dl,
+        Vector2 center,
+        WheelConfig config,
+        string ringName,
+        IReadOnlyList<TeleportRegionGroup> regions,
+        int subPage,
+        int totalSubPages,
+        int lockedRegionIdx,
+        int hoveredAethIdx,
+        ReadOnlySpan<float> innerHoverAnims,
+        ReadOnlySpan<float> outerHoverAnims,
+        float ease,
+        float outerEase,
+        PluginInvoker invoker,
+        float radiusOverride = -1f,
+        Vector2? pointerPos = null,
+        int pendingRegionIdx = -1,
+        float pendingSwitchProgress = 0f)
+    {
+        if (ease <= 0.01f)
+            return;
+
+        float totalNominalOuter = config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth;
+        float radiusRatio = radiusOverride > 0f ? radiusOverride / MathF.Max(1f, totalNominalOuter) : 1f;
+        float scaleFactor = 0.86f + 0.14f * ease;
+
+        float rInner = config.InnerRadius * radiusRatio * scaleFactor;
+        float rMid = config.OuterRadius * radiusRatio * scaleFactor;
+        float rOuterIn = (config.OuterRadius + AtlasOuterRingGap) * radiusRatio * scaleFactor;
+        float rOuterOutFull = (config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth) * radiusRatio * scaleFactor;
+        float bgAlpha = config.BackgroundOpacity * ease;
+
+        Vector4 aetherAccent = new(0.32f, 0.88f, 1.00f, 1.00f);
+        Vector4 friendAccent = new(0.98f, 0.56f, 0.72f, 1.00f);
+        Vector4 primaryAccent = config.AccentColor;
+
+        // 1. Ambient Halo
+        float haloR = (lockedRegionIdx >= 0 && outerEase > 0.05f)
+            ? rMid + (rOuterOutFull - rMid) * outerEase
+            : rMid;
+        dl.AddCircleFilled(center, haloR + 14f * radiusRatio, WheelTheme.ToU32(0.018f, 0.024f, 0.042f, 0.16f * ease), 72);
+        dl.AddCircleFilled(center, haloR + 5f * radiusRatio,  WheelTheme.ToU32(0.022f, 0.030f, 0.050f, 0.28f * ease), 72);
+
+        int regCount = regions.Count;
+        float effectiveLabelScale = config.LabelScale * MathF.Min(1f, radiusRatio * 1.15f);
+        float effectiveIconScale = config.IconScale * radiusRatio;
+
+        // 2. Outer Ring (Dynamic Aetherytes OR Friends of Locked Region — blooms smoothly outward!)
+        if (lockedRegionIdx >= 0 && lockedRegionIdx < regCount && outerEase > 0.02f)
+        {
+            var activeReg = regions[lockedRegionIdx];
+            int aCount = activeReg.ItemCount;
+            Vector4 outerAccent = (activeReg.IsFriendsGroup || activeReg.IsFriendEstateDetail) ? friendAccent : aetherAccent;
+            if (aCount > 0)
+            {
+                float rOIn = rOuterIn;
+                float rOOut = rOuterIn + (rOuterOutFull - rOuterIn) * (0.28f + 0.72f * outerEase);
+                float oAlpha = ease * outerEase;
+                float oStep = MathF.Tau / aCount;
+                float oHalfGap = MathF.Min(oStep * 0.18f, MathF.Max(1.0f, config.SliceGapDeg * 0.85f) * (MathF.PI / 180f) * 0.5f);
+                int oSegs = Math.Clamp(84 / aCount, 6, 24);
+
+                for (int i = 0; i < aCount; i++)
+                {
+                    float h = i < outerHoverAnims.Length ? outerHoverAnims[i] : (i == hoveredAethIdx ? 1f : 0f);
+                    bool isHov = i == hoveredAethIdx;
+
+                    float aMid = -MathF.PI * 0.5f + i * oStep;
+                    float a0 = aMid - oStep * 0.5f + oHalfGap;
+                    float a1 = aMid + oStep * 0.5f - oHalfGap;
+
+                    float rSliceOut = rOOut + 6f * radiusRatio * h;
+
+                    float fillR = 0.056f + outerAccent.X * 0.24f * h;
+                    float fillG = 0.070f + outerAccent.Y * 0.24f * h;
+                    float fillB = 0.105f + outerAccent.Z * 0.24f * h;
+                    float fillA = Math.Clamp((config.BackgroundOpacity + 0.06f * h) * oAlpha, 0f, 0.96f);
+
+                    DrawAnnularWedgeFilled(dl, center, rOIn, rSliceOut, a0, a1, oSegs,
+                        WheelTheme.ToU32(fillR, fillG, fillB, fillA));
+
+                    // Frosted specular rim
+                    DrawAnnularWedgeFilled(dl, center, rSliceOut - (rSliceOut - rOIn) * 0.20f, rSliceOut, a0, a1, oSegs,
+                        WheelTheme.ToU32(0.70f + 0.30f * h, 0.90f, 1.00f, (0.045f + 0.09f * h) * oAlpha));
+
+                    uint borderCol = isHov
+                        ? WheelTheme.ToU32(outerAccent, 0.85f * oAlpha)
+                        : WheelTheme.ToU32(outerAccent.X * 0.45f + 0.45f, outerAccent.Y * 0.45f + 0.45f, outerAccent.Z * 0.45f + 0.45f, 0.18f * oAlpha);
+                    DrawAnnularWedgeOutline(dl, center, rOIn, rSliceOut, a0, a1, oSegs, borderCol, isHov ? 1.5f : 1.0f);
+
+                    if (h > 0.03f)
+                    {
+                        DrawArcStroke(dl, center, rSliceOut - 1f, a0 + 0.012f, a1 - 0.012f, oSegs,
+                            WheelTheme.ToU32(outerAccent, 0.96f * h * oAlpha), 2.8f * radiusRatio);
+                    }
+
+                    float rContent = rOIn + (rSliceOut - rOIn) * 0.50f;
+                    Vector2 pos = center + new Vector2(MathF.Cos(aMid), MathF.Sin(aMid)) * rContent;
+                    uint fgCol = isHov
+                        ? WheelTheme.ToU32(1f, 1f, 1f, oAlpha)
+                        : WheelTheme.ToU32(0.88f, 0.94f, 1.00f, 0.92f * oAlpha);
+
+                    float maxW = ComputeMaxLabelWidth(rContent, oStep, aCount);
+                    if (radiusRatio >= 0.55f)
+                    {
+                        if (activeReg.IsFriendEstateDetail && activeReg.FriendOwner != null)
+                        {
+                            var estates = activeReg.FriendOwner.CachedEstates;
+                            if (estates.Count > 0 && i < estates.Count)
+                            {
+                                var est = estates[i];
+                                DrawCenteredTruncatedText(dl, est.ShortLabel, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
+                                uint costCol = est.GilCost == 0
+                                    ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
+                                    : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
+                                DrawCenteredTruncatedText(dl, est.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
+                            }
+                            else
+                            {
+                                DrawCenteredTruncatedText(dl, "Open & Scan", pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
+                                DrawCenteredTruncatedText(dl, "First time", pos + new Vector2(0f, 9.5f * radiusRatio),
+                                    WheelTheme.ToU32(friendAccent, 0.86f * oAlpha), maxW * 0.88f, effectiveLabelScale * 0.80f);
+                            }
+                        }
+                        else if (activeReg.IsFriendsGroup)
+                        {
+                            var fr = activeReg.Friends[i];
+                            string shortName = string.IsNullOrWhiteSpace(fr.Label) ? fr.Name : fr.Label;
+                            DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
+                            DrawCenteredTruncatedText(dl, "Estate", pos + new Vector2(0f, 9.5f * radiusRatio),
+                                WheelTheme.ToU32(friendAccent, (0.84f + 0.16f * h) * oAlpha), maxW * 0.88f, effectiveLabelScale * 0.80f);
+                        }
+                        else
+                        {
+                            var aeth = activeReg.Aetherytes[i];
+                            string shortName = ShortenOuterAetheryteName(aeth);
+                            DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
+                            uint costCol = aeth.GilCost == 0
+                                ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
+                                : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
+                            DrawCenteredTruncatedText(dl, aeth.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Inner Ring (FFXIV Regions)
+        if (regCount > 0)
+        {
+            float rStep = MathF.Tau / regCount;
+            float rHalfGap = MathF.Min(rStep * 0.22f, config.SliceGapDeg * (MathF.PI / 180f) * 0.5f);
+            int rSegs = Math.Clamp(72 / regCount, 8, 28);
+
+            for (int i = 0; i < regCount; i++)
+            {
+                var reg = regions[i];
+                float h = i < innerHoverAnims.Length ? innerHoverAnims[i] : (i == lockedRegionIdx ? 1f : 0f);
+                bool isLocked = i == lockedRegionIdx;
+
+                float aMid = -MathF.PI * 0.5f + i * rStep;
+                float a0 = aMid - rStep * 0.5f + rHalfGap;
+                float a1 = aMid + rStep * 0.5f - rHalfGap;
+
+                Vector4 regAccent = reg.IsHomeAndFavs
+                    ? primaryAccent
+                    : ((reg.IsFriendsGroup || reg.IsFriendEstateDetail) ? friendAccent : aetherAccent);
+                float rIn = rInner + 1.5f * radiusRatio;
+                float rOut = rMid + (isLocked && hoveredAethIdx < 0 ? 3.5f * radiusRatio * h : 0f);
+
+                float fillR = 0.068f + regAccent.X * 0.24f * h;
+                float fillG = 0.078f + regAccent.Y * 0.24f * h;
+                float fillB = 0.106f + regAccent.Z * 0.24f * h;
+                float fillA = Math.Clamp(bgAlpha + 0.08f * h, 0f, 0.96f);
+
+                DrawAnnularWedgeFilled(dl, center, rIn, rOut, a0, a1, rSegs,
+                    WheelTheme.ToU32(fillR, fillG, fillB, fillA));
+
+                uint borderCol = isLocked
+                    ? WheelTheme.ToU32(regAccent, 0.85f * ease)
+                    : WheelTheme.ToU32(0.75f, 0.84f, 1.00f, 0.14f * ease);
+                DrawAnnularWedgeOutline(dl, center, rIn, rOut, a0, a1, rSegs, borderCol, isLocked ? 1.5f : 1.0f);
+
+                if (h > 0.03f)
+                {
+                    DrawArcStroke(dl, center, rOut - 1f, a0 + 0.015f, a1 - 0.015f, rSegs,
+                        WheelTheme.ToU32(regAccent, 0.95f * h * ease), 2.5f * radiusRatio);
+                }
+
+                // Subtle dwell progress arc when intentionally holding over another region to switch
+                if (i == pendingRegionIdx && pendingSwitchProgress > 0.05f)
+                {
+                    float pSpan = (a1 - a0) * pendingSwitchProgress;
+                    DrawArcStroke(dl, center, rOut - 1f, aMid - pSpan * 0.5f, aMid + pSpan * 0.5f, Math.Max(6, rSegs),
+                        WheelTheme.ToU32(primaryAccent, 0.92f * ease), 2.6f * radiusRatio);
+                }
+
+                float rContent = rIn + (rOut - rIn) * 0.52f;
+                Vector2 pos = center + new Vector2(MathF.Cos(aMid), MathF.Sin(aMid)) * rContent;
+                uint fgCol = isLocked
+                    ? WheelTheme.ToU32(1f, 1f, 1f, ease)
+                    : WheelTheme.ToU32(0.88f, 0.92f, 0.98f, 0.88f * ease);
+
+                Dalamud.Interface.Textures.TextureWraps.IDalamudTextureWrap? wrap = null;
+                bool hasIcon = config.ShowIcons && radiusRatio >= 0.50f && reg.IconId > 0 &&
+                               invoker.TryGetGameIconWrap(reg.IconId, out wrap) && wrap != null;
+
+                float maxW = ComputeMaxLabelWidth(rContent, rStep, regCount);
+                if (hasIcon && wrap != null)
+                {
+                    float half = Math.Clamp(11.5f * effectiveIconScale, 6f, 22f);
+                    Vector2 iPos = pos + new Vector2(0f, -9f * radiusRatio);
+                    dl.AddImageRounded(wrap.Handle, iPos - new Vector2(half, half), iPos + new Vector2(half, half),
+                        Vector2.Zero, Vector2.One, WheelTheme.ToU32(1f, 1f, 1f, (0.85f + 0.15f * h) * ease), 4.5f);
+                    DrawCenteredTruncatedText(dl, reg.Name, pos + new Vector2(0f, 11f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.92f);
+                }
+                else if (radiusRatio >= 0.50f)
+                {
+                    DrawCenteredTruncatedText(dl, reg.Name, pos, fgCol, maxW, effectiveLabelScale * 0.94f);
+                }
+            }
+        }
+
+        // 4. Center Hub
+        float rHub = MathF.Max(16f, rInner - 4f * radiusRatio);
+        dl.AddCircleFilled(center, rHub, WheelTheme.ToU32(0.052f, 0.062f, 0.088f, Math.Clamp(bgAlpha + 0.07f, 0f, 0.96f)), 48);
+        dl.AddCircle(center, rHub, WheelTheme.ToU32(0.68f, 0.88f, 1.00f, 0.20f * ease), 48, 1.1f);
+
+        // 5. Subtle Flick Guide
+        if (config.ShowFlickGuide && pointerPos.HasValue && lockedRegionIdx >= 0)
+        {
+            Vector2 delta = pointerPos.Value - center;
+            float dist = delta.Length();
+            if (dist > rHub + 4f)
+            {
+                Vector2 dir = delta / dist;
+                Vector2 lineStart = center + dir * (rHub + 2f);
+                float maxGuide = hoveredAethIdx >= 0 ? rOuterOutFull + 24f * radiusRatio : rMid + 14f * radiusRatio;
+                Vector2 lineEnd = center + dir * MathF.Min(dist, maxGuide);
+                dl.AddLine(lineStart, lineEnd, WheelTheme.ToU32(aetherAccent, 0.34f * ease), 1.4f);
+                dl.AddCircleFilled(lineEnd, 3.0f * radiusRatio, WheelTheme.ToU32(aetherAccent, 0.84f * ease), 12);
+            }
+        }
+
+        // 6. Center Hub Info
+        if (config.ShowCenterInfo && radiusRatio >= 0.52f)
+        {
+            float hubScale = Math.Clamp(effectiveLabelScale, 0.74f, 1.08f);
+            uint titleCol = WheelTheme.ToU32(0.97f, 0.99f, 1.00f, ease);
+            uint subCol = WheelTheme.ToU32(0.62f, 0.74f, 0.86f, 0.90f * ease);
+
+            if (lockedRegionIdx >= 0 && lockedRegionIdx < regCount &&
+                hoveredAethIdx >= 0 && hoveredAethIdx < regions[lockedRegionIdx].ItemCount)
+            {
+                var lockedReg = regions[lockedRegionIdx];
+                if (lockedReg.IsFriendEstateDetail && lockedReg.FriendOwner != null)
+                {
+                    var estates = lockedReg.FriendOwner.CachedEstates;
+                    if (estates.Count > 0 && hoveredAethIdx < estates.Count)
+                    {
+                        var est = estates[hoveredAethIdx];
+                        DrawCenteredTruncatedText(dl, est.ShortLabel, center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.78f, hubScale);
+                        DrawCenteredTruncatedText(dl, est.CostText, center + new Vector2(0f, 9f * radiusRatio),
+                            est.GilCost == 0 ? WheelTheme.ToU32(WheelTheme.OnlineDot, ease) : WheelTheme.ToU32(WheelTheme.GilYellow, ease), rHub * 1.65f, hubScale * 0.88f);
+                    }
+                    else
+                    {
+                        DrawCenteredTruncatedText(dl, lockedReg.Name, center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.78f, hubScale);
+                        DrawCenteredTruncatedText(dl, "Open & Cache", center + new Vector2(0f, 9f * radiusRatio),
+                            WheelTheme.ToU32(friendAccent, ease), rHub * 1.65f, hubScale * 0.86f);
+                    }
+                }
+                else if (lockedReg.IsFriendsGroup)
+                {
+                    var fr = lockedReg.Friends[hoveredAethIdx];
+                    string title = string.IsNullOrWhiteSpace(fr.Label) ? fr.Name : fr.Label;
+                    DrawCenteredTruncatedText(dl, title, center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.78f, hubScale);
+                    DrawCenteredTruncatedText(dl, "Friend Estate", center + new Vector2(0f, 9f * radiusRatio),
+                        WheelTheme.ToU32(friendAccent, ease), rHub * 1.65f, hubScale * 0.88f);
+                }
+                else
+                {
+                    var aeth = lockedReg.Aetherytes[hoveredAethIdx];
+                    DrawCenteredTruncatedText(dl, ShortenOuterAetheryteName(aeth), center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.78f, hubScale);
+                    DrawCenteredTruncatedText(dl, aeth.CostText, center + new Vector2(0f, 9f * radiusRatio),
+                        aeth.GilCost == 0 ? WheelTheme.ToU32(WheelTheme.OnlineDot, ease) : WheelTheme.ToU32(WheelTheme.GilYellow, ease), rHub * 1.65f, hubScale * 0.88f);
+                }
+            }
+            else if (lockedRegionIdx >= 0 && lockedRegionIdx < regCount)
+            {
+                var reg = regions[lockedRegionIdx];
+                DrawCenteredTruncatedText(dl, reg.Name, center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.75f, hubScale);
+                string countText = reg.IsFriendEstateDetail
+                    ? (reg.FriendOwner != null && reg.FriendOwner.CachedEstates.Count > 0 ? $"{reg.FriendOwner.CachedEstates.Count} estates →" : "Open & Scan →")
+                    : (reg.IsFriendsGroup ? $"{reg.ItemCount} estates →" : $"{reg.ItemCount} spots →");
+                DrawCenteredTruncatedText(dl, countText, center + new Vector2(0f, 9f * radiusRatio), subCol, rHub * 1.65f, hubScale * 0.86f);
+            }
+            else
+            {
+                DrawCenteredTruncatedText(dl, ringName, center + new Vector2(0f, -9f * radiusRatio), titleCol, rHub * 1.70f, hubScale);
+                string hint = totalSubPages > 1 ? $"Page {subPage + 1}/{totalSubPages}" : "Pick Region";
+                DrawCenteredTruncatedText(dl, hint, center + new Vector2(0f, 6.5f * radiusRatio), subCol, rHub * 1.55f, hubScale * 0.85f);
+
+                if (totalSubPages > 1)
+                {
+                    float spacing = 7.5f * radiusRatio;
+                    float startX = center.X - (totalSubPages - 1) * spacing * 0.5f;
+                    float dotY = center.Y + rHub * 0.58f;
+                    for (int d = 0; d < totalSubPages; d++)
+                    {
+                        bool active = d == subPage;
+                        uint dc = active
+                            ? WheelTheme.ToU32(aetherAccent, ease)
+                            : WheelTheme.ToU32(0.66f, 0.72f, 0.84f, 0.35f * ease);
+                        dl.AddCircleFilled(new Vector2(startX + d * spacing, dotY), active ? 2.5f : 1.8f, dc, 10);
+                    }
+                }
+            }
+        }
+    }
+
+    private static string ShortenOuterAetheryteName(AetheryteSnapshot a) => a.HouseKind switch
+    {
+        AetheryteHouseKind.PrivateHouse => "My House",
+        AetheryteHouseKind.FcHouse      => "FC House",
+        AetheryteHouseKind.Apartment    => "Apartment",
+        AetheryteHouseKind.SharedHouse  => "Shared House",
+        _ when a.DisplayName.StartsWith("Limsa Lominsa", StringComparison.OrdinalIgnoreCase)   => "Limsa",
+        _ when a.DisplayName.StartsWith("New Gridania", StringComparison.OrdinalIgnoreCase)    => "Gridania",
+        _ when a.DisplayName.StartsWith("Ul'dah", StringComparison.OrdinalIgnoreCase)          => "Ul'dah",
+        _ when a.DisplayName.StartsWith("The Gold Saucer", StringComparison.OrdinalIgnoreCase) => "Gold Saucer",
+        _ => a.DisplayName,
+    };
 
     private WheelPage? GetActivePage(WheelConfig config)
     {

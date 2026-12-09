@@ -129,7 +129,8 @@ public sealed class HotkeyController
         nint gameHwnd,
         bool isWheelOpen,
         bool allowOpen,
-        bool isTextInputActive)
+        bool isTextInputActive,
+        bool isGpose)
     {
         if (_isRecording || !config.Enabled)
         {
@@ -183,6 +184,9 @@ public sealed class HotkeyController
         for (int i = 0; i < config.Pages.Count; i++)
         {
             var page = config.Pages[i];
+            if (isGpose && page.DisableInGpose)
+                continue;
+
             if (page.HotkeyKeyCode > 0 &&
                 ctrl == page.HotkeyCtrl &&
                 alt == page.HotkeyAlt &&
@@ -202,6 +206,9 @@ public sealed class HotkeyController
             shift == config.RequireShift &&
             IsVkDown(config.TriggerKeyCode))
         {
+            if (isGpose && config.Pages.Count > 0 && config.Pages.All(p => p.DisableInGpose))
+                return new HotkeyResult(HotkeyEvent.None);
+
             matchedVk = config.TriggerKeyCode;
             matchedPageIdx = -1;
         }

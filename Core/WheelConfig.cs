@@ -14,6 +14,8 @@ public enum WheelActionType
     SwitchPage = 3,
     GameCommand = 4,
     MultiAction = 5,
+    Teleport = 6,
+    FriendEstate = 7,
 }
 
 public enum WheelActivationMode
@@ -93,16 +95,86 @@ public sealed class WheelSlot
 }
 
 [Serializable]
+public sealed class CachedFriendEstate
+{
+    public int RowIndex { get; set; }
+    public string EstateType { get; set; } = string.Empty;
+    public string Address { get; set; } = string.Empty;
+    public string District { get; set; } = string.Empty;
+    public uint GilCost { get; set; }
+
+    public string CostText => GilCost == 0 ? "Free" : $"{GilCost} Gil";
+
+    public string ShortLabel
+    {
+        get
+        {
+            string kind = EstateType.Contains("Apartment", StringComparison.OrdinalIgnoreCase)
+                ? "Apartment"
+                : (EstateType.Contains("Private", StringComparison.OrdinalIgnoreCase)
+                    ? "Private Estate"
+                    : (string.IsNullOrWhiteSpace(EstateType) ? "Estate" : EstateType));
+            return string.IsNullOrWhiteSpace(District) ? kind : $"{kind} · {District}";
+        }
+    }
+
+    public CachedFriendEstate Clone() => new()
+    {
+        RowIndex = RowIndex,
+        EstateType = EstateType,
+        Address = Address,
+        District = District,
+        GilCost = GilCost,
+    };
+}
+
+[Serializable]
+public sealed class AtlasFriendEntry
+{
+    public ulong ContentId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public List<CachedFriendEstate> CachedEstates { get; set; } = [];
+
+    public AtlasFriendEntry Clone() => new()
+    {
+        ContentId = ContentId,
+        Name = Name,
+        Label = Label,
+        CachedEstates = CachedEstates.Select(e => e.Clone()).ToList(),
+    };
+}
+
+[Serializable]
 public sealed class WheelPage
 {
     public string Name { get; set; } = "Default";
     public List<WheelSlot> Slots { get; set; } = [];
+
+    /// <summary>
+    /// When true, this ring dynamically renders a 2-ring Concentric Teleport Atlas:
+    /// Inner Ring = unlocked FFXIV Regions (Home & Favs, La Noscea, Black Shroud, etc.),
+    /// Outer Ring = Aetherytes of the hovered/locked region.
+    /// </summary>
+    public bool IsTeleportAtlas { get; set; }
+
+    /// <summary>
+    /// When true, this ring renders a dedicated 2-ring Friend Estate Atlas:
+    /// Inner Ring = Curated Friends, Outer Ring = That friend's Estates (Apartments / Private Estate) with auto-select teleport.
+    /// </summary>
+    public bool IsFriendAtlas { get; set; }
+
+    /// <summary>
+    /// For Teleport Atlas rings: place newest unlocked expansion regions on Atlas Page 1.
+    /// </summary>
+    public bool AtlasNewestFirst { get; set; } = true;
 
     // Optional dedicated per-ring trigger hotkey (0 = none)
     public int HotkeyKeyCode { get; set; }
     public bool HotkeyCtrl { get; set; }
     public bool HotkeyAlt { get; set; }
     public bool HotkeyShift { get; set; }
+    public bool DisableInGpose { get; set; }
 }
 
 [Serializable]
@@ -127,10 +199,13 @@ public sealed class WheelConfig : IPluginConfiguration
     public bool AllowScrollPageSwitch { get; set; } = true;
     public bool HoverAutoSwitchEnabled { get; set; } = true;
     public int HoverAutoSwitchDelayMs { get; set; } = 280;
+    public int AtlasRegionSwitchDelayMs { get; set; } = 180;
     public bool BlockWhenGameChatActive { get; set; } = true;
     public bool AutoSwitchGposePage { get; set; } = true;
     public int GposePageIndex { get; set; } = 1;
     public bool DisableInCutscene { get; set; } = true;
+    public bool DisableInCombat { get; set; }
+    public bool DisableInDuty { get; set; }
     public bool CloseOnRightClick { get; set; } = true;
     public bool RememberLastPage { get; set; } = true;
     public bool EnableUiSounds { get; set; } = true;
@@ -152,6 +227,7 @@ public sealed class WheelConfig : IPluginConfiguration
     public bool ShowFlickGuide { get; set; } = true;
 
     public List<WheelPage> Pages { get; set; } = [];
+    public List<AtlasFriendEntry> AtlasFriends { get; set; } = [];
 
     public void EnsureDefaults()
     {
@@ -163,6 +239,7 @@ public sealed class WheelConfig : IPluginConfiguration
         IconScale = Math.Clamp(IconScale, 0.65f, 1.75f);
         LabelScale = Math.Clamp(LabelScale, 0.65f, 1.60f);
         HoverAutoSwitchDelayMs = Math.Clamp(HoverAutoSwitchDelayMs, 120, 800);
+        AtlasRegionSwitchDelayMs = Math.Clamp(AtlasRegionSwitchDelayMs, 0, 450);
 
         if (Pages.Count == 0)
         {
@@ -280,10 +357,15 @@ public sealed class WheelConfig : IPluginConfiguration
             foreach (var slot in page.Slots)
             {
                 slot.ComboSteps ??= [];
-                if ((int)slot.ActionType < 0 || (int)slot.ActionType > (int)WheelActionType.MultiAction)
+                if ((int)slot.ActionType < 0 || (int)slot.ActionType > (int)WheelActionType.FriendEstate)
                     slot.ActionType = WheelActionType.SlashCommand;
             }
         }
+
+        AtlasFriends ??= [];
+        AtlasFriends.RemoveAll(f => f == null || f.ContentId == 0);
+        foreach (var f in AtlasFriends)
+            f.CachedEstates ??= [];
 
         if (ActivePageIndex < 0 || ActivePageIndex >= Pages.Count)
             ActivePageIndex = 0;
@@ -339,7 +421,7 @@ public sealed class WheelConfig : IPluginConfiguration
         string trimmed = (code ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
-            error = "Kode impor kosong.";
+            error = "Import code is empty.";
             return false;
         }
 
@@ -362,14 +444,14 @@ public sealed class WheelConfig : IPluginConfiguration
             }
             else
             {
-                error = "Format kode tidak dikenali (harus diawali 'QW1:' atau JSON valid).";
+                error = "Unrecognized format (must start with 'QW1:' or be valid JSON).";
                 return false;
             }
 
             var cfg = JsonConvert.DeserializeObject<WheelConfig>(json);
             if (cfg == null || cfg.Pages == null || cfg.Pages.Count == 0)
             {
-                error = "Konfigurasi tidak memiliki ring yang valid.";
+                error = "Configuration contains no valid rings.";
                 return false;
             }
 
@@ -379,7 +461,7 @@ public sealed class WheelConfig : IPluginConfiguration
         }
         catch (Exception ex)
         {
-            error = $"Gagal membaca konfigurasi: {ex.Message}";
+            error = $"Failed to parse configuration: {ex.Message}";
             return false;
         }
     }
@@ -396,10 +478,13 @@ public sealed class WheelConfig : IPluginConfiguration
         AllowScrollPageSwitch = source.AllowScrollPageSwitch;
         HoverAutoSwitchEnabled = source.HoverAutoSwitchEnabled;
         HoverAutoSwitchDelayMs = source.HoverAutoSwitchDelayMs;
+        AtlasRegionSwitchDelayMs = source.AtlasRegionSwitchDelayMs;
         BlockWhenGameChatActive = source.BlockWhenGameChatActive;
         AutoSwitchGposePage = source.AutoSwitchGposePage;
         GposePageIndex = source.GposePageIndex;
         DisableInCutscene = source.DisableInCutscene;
+        DisableInCombat = source.DisableInCombat;
+        DisableInDuty = source.DisableInDuty;
         CloseOnRightClick = source.CloseOnRightClick;
         RememberLastPage = source.RememberLastPage;
         EnableUiSounds = source.EnableUiSounds;
@@ -424,12 +509,23 @@ public sealed class WheelConfig : IPluginConfiguration
             Pages.Add(new WheelPage
             {
                 Name = p.Name,
+                IsTeleportAtlas = p.IsTeleportAtlas,
+                IsFriendAtlas = p.IsFriendAtlas,
+                AtlasNewestFirst = p.AtlasNewestFirst,
                 HotkeyKeyCode = p.HotkeyKeyCode,
                 HotkeyCtrl = p.HotkeyCtrl,
                 HotkeyAlt = p.HotkeyAlt,
                 HotkeyShift = p.HotkeyShift,
+                DisableInGpose = p.DisableInGpose,
                 Slots = p.Slots.Select(s => s.Clone()).ToList(),
             });
+        }
+
+        AtlasFriends.Clear();
+        if (source.AtlasFriends != null)
+        {
+            foreach (var f in source.AtlasFriends)
+                AtlasFriends.Add(f.Clone());
         }
 
         EnsureDefaults();

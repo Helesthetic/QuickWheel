@@ -24,6 +24,7 @@ public sealed class PluginInvoker
     private readonly IChatGui _chatGui;
     private readonly IPluginLog _log;
     private readonly GameBridge _gameBridge;
+    private readonly FriendEstateBridge _friendBridge;
 
     private readonly Dictionary<string, PluginSnapshot> _pluginCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<uint, ISharedImmediateTexture> _gameIconCache = [];
@@ -32,6 +33,7 @@ public sealed class PluginInvoker
     private DateTime _lastRefreshUtc = DateTime.MinValue;
 
     public GameBridge GameBridge => _gameBridge;
+    public FriendEstateBridge FriendBridge => _friendBridge;
 
     public PluginInvoker(
         IDalamudPluginInterface pluginInterface,
@@ -39,7 +41,8 @@ public sealed class PluginInvoker
         ITextureProvider textureProvider,
         IChatGui chatGui,
         IPluginLog log,
-        GameBridge gameBridge)
+        GameBridge gameBridge,
+        FriendEstateBridge friendBridge)
     {
         _pluginInterface = pluginInterface;
         _commandManager = commandManager;
@@ -47,6 +50,7 @@ public sealed class PluginInvoker
         _chatGui = chatGui;
         _log = log;
         _gameBridge = gameBridge;
+        _friendBridge = friendBridge;
         RefreshCache(force: true);
     }
 
@@ -59,6 +63,7 @@ public sealed class PluginInvoker
         _lastRefreshUtc = now;
         _pluginCache.Clear();
         _sortedPlugins.Clear();
+        _gameBridge.RefreshAetherytes(force);
 
         try
         {
@@ -166,6 +171,13 @@ public sealed class PluginInvoker
             case WheelActionType.GameCommand:
                 return !string.IsNullOrWhiteSpace(slot.Target);
 
+            case WheelActionType.Teleport:
+                return GameBridge.TryParseTeleportTarget(slot.Target, out uint aethId, out byte subIdx) &&
+                       _gameBridge.TryGetAetheryte(aethId, subIdx, out _);
+
+            case WheelActionType.FriendEstate:
+                return GameBridge.TryParseFriendContentId(slot.Target, out _);
+
             case WheelActionType.MultiAction:
                 return slot.ComboSteps.Count > 0 && slot.ComboSteps.Any(s => !string.IsNullOrWhiteSpace(s.Target));
 
@@ -198,8 +210,20 @@ public sealed class PluginInvoker
             WheelActionType.SwitchPage     => "Switch Ring",
             WheelActionType.GameCommand    => $"Game · {slot.Target}",
             WheelActionType.MultiAction    => $"Combo · {slot.ComboSteps.Count} steps",
+            WheelActionType.Teleport       => FormatTeleportSubtitle(slot.Target),
+            WheelActionType.FriendEstate   => "Friend Estate",
             _ => string.Empty,
         };
+    }
+
+    private string FormatTeleportSubtitle(string target)
+    {
+        if (GameBridge.TryParseTeleportTarget(target, out uint aethId, out byte subIdx) &&
+            _gameBridge.TryGetAetheryte(aethId, subIdx, out var snap))
+        {
+            return $"Teleport · {snap.CostText}";
+        }
+        return "Teleport";
     }
 
     /// <summary>
@@ -223,7 +247,7 @@ public sealed class PluginInvoker
                         return false; // Keep wheel open when switching rings
                     }
 
-                    _chatGui.PrintError($"[QuickWheel] Ring \"{slot.Target}\" tidak ditemukan.");
+                    _chatGui.PrintError($"[QuickWheel] Ring \"{slot.Target}\" was not found.");
                     return true;
                 }
 
@@ -247,6 +271,20 @@ public sealed class PluginInvoker
                         _gameBridge.ExecuteGameCommand(slot.Target);
                     return true;
 
+                case WheelActionType.Teleport:
+                    if (GameBridge.TryParseTeleportTarget(slot.Target, out uint aethId, out byte subIdx))
+                        _gameBridge.ExecuteTeleport(aethId, subIdx, slot.Label);
+                    else
+                        _chatGui.PrintError($"[QuickWheel] No Teleport destination configured for \"{slot.Label}\".");
+                    return true;
+
+                case WheelActionType.FriendEstate:
+                    if (GameBridge.TryParseFriendContentId(slot.Target, out ulong friendCid))
+                        _gameBridge.ExecuteFriendEstateTeleport(friendCid, slot.Label);
+                    else
+                        _chatGui.PrintError($"[QuickWheel] No friend selected for \"{slot.Label}\".");
+                    return true;
+
                 case WheelActionType.MultiAction:
                     ExecuteCombo(slot);
                     return true;
@@ -259,7 +297,7 @@ public sealed class PluginInvoker
         {
             _log.Error(ex, "QuickWheel: Error executing slot '{Label}' ({Type}: {Target})",
                 slot.Label, slot.ActionType, slot.Target);
-            _chatGui.PrintError($"[QuickWheel] Gagal menjalankan \"{slot.Label}\": {ex.Message}");
+            _chatGui.PrintError($"[QuickWheel] Failed to execute \"{slot.Label}\": {ex.Message}");
             return true;
         }
     }
@@ -268,7 +306,7 @@ public sealed class PluginInvoker
     {
         if (slot.ComboSteps.Count == 0)
         {
-            _chatGui.PrintError($"[QuickWheel] Combo \"{slot.Label}\" belum memiliki langkah aksi.");
+            _chatGui.PrintError($"[QuickWheel] Combo \"{slot.Label}\" has no action steps configured.");
             return;
         }
 
@@ -336,7 +374,7 @@ public sealed class PluginInvoker
             }
 
             if (!quietMissing)
-                _chatGui.PrintError($"[QuickWheel] Plugin \"{matched.Name}\" aktif tetapi tidak memiliki jendela UI maupun Fallback Command.");
+                _chatGui.PrintError($"[QuickWheel] Plugin \"{matched.Name}\" is loaded but exposes no standard UI or fallback command.");
             return;
         }
 
@@ -346,16 +384,16 @@ public sealed class PluginInvoker
         if (!quietMissing)
         {
             if (matched != null)
-                _chatGui.PrintError($"[QuickWheel] Plugin \"{matched.Name}\" sedang tidak aktif (disabled).");
+                _chatGui.PrintError($"[QuickWheel] Plugin \"{matched.Name}\" is currently disabled.");
             else
-                _chatGui.PrintError($"[QuickWheel] Plugin \"{target}\" belum terpasang.");
+                _chatGui.PrintError($"[QuickWheel] Plugin \"{target}\" is not installed.");
         }
     }
 
     private void ExecuteSlashCommand(string rawCommand, string label)
     {
         if (!TryRunSlashCommand(rawCommand))
-            _chatGui.PrintError($"[QuickWheel] Command \"{rawCommand}\" ({label}) tidak ditemukan di Dalamud.");
+            _chatGui.PrintError($"[QuickWheel] Command \"{rawCommand}\" ({label}) is not registered in Dalamud.");
     }
 
     private bool TryRunSlashCommand(string rawCommand)

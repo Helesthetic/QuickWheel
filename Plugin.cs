@@ -18,6 +18,9 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static ICommandManager CommandManager { get; private set; } = null!;
     [PluginService] internal static IClientState ClientState { get; private set; } = null!;
     [PluginService] internal static ICondition Condition { get; private set; } = null!;
+    [PluginService] internal static IAetheryteList AetheryteList { get; private set; } = null!;
+    [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
+    [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
     [PluginService] internal static ITextureProvider TextureProvider { get; private set; } = null!;
     [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
@@ -25,6 +28,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private readonly WheelConfig _config;
     private readonly GameBridge _gameBridge;
+    private readonly FriendEstateBridge _friendBridge;
     private readonly PluginInvoker _invoker;
     private readonly HotkeyController _hotkeys;
     private readonly WheelOverlay _overlay;
@@ -35,8 +39,9 @@ public sealed class Plugin : IDalamudPlugin
         _config = PluginInterface.GetPluginConfig() as WheelConfig ?? new WheelConfig();
         _config.EnsureDefaults();
 
-        _gameBridge = new GameBridge(PluginInterface, ClientState, Framework, Log);
-        _invoker = new PluginInvoker(PluginInterface, CommandManager, TextureProvider, ChatGui, Log, _gameBridge);
+        _gameBridge = new GameBridge(PluginInterface, ClientState, Condition, AetheryteList, DataManager, Framework, ChatGui, Log);
+        _friendBridge = new FriendEstateBridge(ClientState, Condition, GameGui, Framework, ChatGui, Log, SaveConfig);
+        _invoker = new PluginInvoker(PluginInterface, CommandManager, TextureProvider, ChatGui, Log, _gameBridge, _friendBridge);
         _hotkeys = new HotkeyController();
         _overlay = new WheelOverlay(_invoker, PluginInterface.UiBuilder.IconFontHandle);
         _settings = new SettingsWindow(
@@ -124,11 +129,15 @@ public sealed class Plugin : IDalamudPlugin
                            Condition[ConditionFlag.OccupiedInCutSceneEvent] ||
                            Condition[ConditionFlag.WatchingCutscene]);
 
-        bool allowOpen = ClientState.IsLoggedIn && !inCutscene;
+        bool blockedByCombat = !isGpose && _config.DisableInCombat && Condition[ConditionFlag.InCombat];
+        bool blockedByDuty   = !isGpose && _config.DisableInDuty &&
+                               (Condition[ConditionFlag.BoundByDuty] || Condition[ConditionFlag.BoundByDuty56]);
+
+        bool allowOpen = ClientState.IsLoggedIn && !inCutscene && !blockedByCombat && !blockedByDuty;
         bool isTextInput = ImGui.GetIO().WantTextInput ||
                            (_config.BlockWhenGameChatActive && _gameBridge.IsGameTextInputActive());
 
-        var hkResult = _hotkeys.PollTrigger(_config, gameHwnd, _overlay.IsOpen, allowOpen, isTextInput);
+        var hkResult = _hotkeys.PollTrigger(_config, gameHwnd, _overlay.IsOpen, allowOpen, isTextInput, isGpose);
         switch (hkResult.Event)
         {
             case HotkeyEvent.OpenWheel:
@@ -147,12 +156,13 @@ public sealed class Plugin : IDalamudPlugin
                 break;
         }
 
-        _overlay.Draw(_config, PluginInterface.UiBuilder.ShouldUseReducedMotion, SaveConfig);
+        _overlay.Draw(_config, PluginInterface.UiBuilder.ShouldUseReducedMotion, isGpose, SaveConfig);
         _settings.Draw(gameHwnd);
     }
 
     public void Dispose()
     {
+        _friendBridge.Dispose();
         PluginInterface.UiBuilder.Draw -= OnDraw;
         PluginInterface.UiBuilder.OpenMainUi -= OnOpenSettings;
         PluginInterface.UiBuilder.OpenConfigUi -= OnOpenSettings;

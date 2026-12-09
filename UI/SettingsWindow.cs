@@ -19,11 +19,16 @@ public sealed class SettingsWindow
     private int _comboPickerStepIdx = -1;
     private string _pluginSearch = string.Empty;
     private string _commandSearch = string.Empty;
+    private string _aetheryteSearch = string.Empty;
+    private string _friendSearch = string.Empty;
     private string _newPageName = string.Empty;
     private string _importBuffer = string.Empty;
     private string _importExportStatus = string.Empty;
     private bool _importExportError;
     private readonly float[] _previewHoverAnims = new float[16];
+    private readonly List<TeleportRegionGroup> _previewAtlasRegions = [];
+    private int _previewAtlasSubPage;
+    private int _previewAtlasRegionIdx;
 
     public bool IsOpen { get; set; }
 
@@ -218,10 +223,17 @@ public sealed class SettingsWindow
                 string hkTag = _config.Pages[i].HotkeyKeyCode > 0
                     ? $"  [{HotkeyController.FormatPageHotkey(_config.Pages[i])}]"
                     : string.Empty;
-                if (ImGui.Selectable($"{_config.Pages[i].Name} ({_config.Pages[i].Slots.Count}){hkTag}##ring_{i}", sel))
+                string countTag = _config.Pages[i].IsFriendAtlas
+                    ? "Friends"
+                    : (_config.Pages[i].IsTeleportAtlas
+                        ? "Atlas"
+                        : _config.Pages[i].Slots.Count.ToString());
+                if (ImGui.Selectable($"{_config.Pages[i].Name} ({countTag}){hkTag}##ring_{i}", sel))
                 {
                     _editPageIndex = i;
                     _editSlotIndex = 0;
+                    _previewAtlasSubPage = 0;
+                    _previewAtlasRegionIdx = 0;
                 }
                 if (sel) ImGui.SetItemDefaultFocus();
             }
@@ -262,7 +274,34 @@ public sealed class SettingsWindow
             _saveConfig();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Isi ring ini otomatis dengan hingga 8 plugin Dalamud yang sedang aktif & memiliki UI.");
+            ImGui.SetTooltip("Auto-populate this ring with up to 8 currently loaded Dalamud plugins that have a UI.");
+
+        ImGui.SameLine();
+        if (ImGui.Button("+ Teleport Atlas"))
+        {
+            CreateTeleportAtlasRing();
+            _saveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Create a 2-ring Teleport Atlas (Inner Ring = Unlocked Regions, Outer Ring = Aetherytes).");
+
+        ImGui.SameLine();
+        if (ImGui.Button("+ Friend Atlas"))
+        {
+            CreateFriendAtlasRing();
+            _saveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Create a 2-ring Friend Estate Atlas (Inner Ring = Friends, Outer Ring = Apartments / Private Estates + auto-teleport).");
+
+        ImGui.SameLine();
+        if (ImGui.Button("+ Quick TP Ring"))
+        {
+            CreateTeleportRingFromFavorites();
+            _saveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Create a single-ring Teleport menu from this character's Houses, Apartments, and Favorite Aetherytes.");
 
         // Per-Ring Dedicated Hotkey Strip
         ImGui.AlignTextToFramePadding();
@@ -295,6 +334,14 @@ public sealed class SettingsWindow
                     _saveConfig();
                 }
             }
+
+            ImGui.SameLine(0f, 16f);
+            bool ringDisableGpose = page.DisableInGpose;
+            if (ImGui.Checkbox("Disable in GPose##ringDisGp", ref ringDisableGpose))
+            {
+                page.DisableInGpose = ringDisableGpose;
+                _saveConfig();
+            }
         }
 
         DrawRingNamePopups(page);
@@ -303,6 +350,18 @@ public sealed class SettingsWindow
         ImGui.Spacing();
 
         float availH = MathF.Max(260f, ImGui.GetContentRegionAvail().Y);
+
+        if (page.IsFriendAtlas)
+        {
+            DrawFriendAtlasEditor(page, availH);
+            return;
+        }
+
+        if (page.IsTeleportAtlas)
+        {
+            DrawTeleportAtlasEditor(page, availH);
+            return;
+        }
 
         // Left Pane: Interactive Preview + Slot List
         ImGui.BeginChild("##WheelLeftPane", new Vector2(286f, availH), true);
@@ -321,7 +380,7 @@ public sealed class SettingsWindow
         {
             if (page.Slots.Count == 0)
             {
-                ImGui.TextColored(WheelTheme.MutedText, "Ring ini belum memiliki slot. Klik '+ Add' di sebelah kiri.");
+                ImGui.TextColored(WheelTheme.MutedText, "This ring has no slots yet. Click '+ Add' on the left to add one.");
             }
             else
             {
@@ -330,6 +389,510 @@ public sealed class SettingsWindow
             }
         }
         ImGui.EndChild();
+    }
+
+    private void DrawFriendAtlasEditor(WheelPage page, float availH)
+    {
+        int totalSubPages = WheelOverlay.BuildFriendAtlasVisiblePage(_config.AtlasFriends, ref _previewAtlasSubPage, _previewAtlasRegions);
+
+        if (_previewAtlasRegions.Count == 0)
+            _previewAtlasRegionIdx = -1;
+        else
+            _previewAtlasRegionIdx = Math.Clamp(_previewAtlasRegionIdx, 0, _previewAtlasRegions.Count - 1);
+
+        // Left Pane: Live 2-Ring Interactive Preview
+        ImGui.BeginChild("##FriendAtlasPreviewPane", new Vector2(310f, availH), true);
+        {
+            float previewH = 260f;
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            Vector2 boxSize = new(ImGui.GetContentRegionAvail().X, previewH);
+            Vector2 center = origin + boxSize * 0.5f;
+
+            ImGui.InvisibleButton("##FriendAtlasPreviewCanvas", boxSize);
+            bool hovered = ImGui.IsItemHovered();
+
+            var dl = ImGui.GetWindowDrawList();
+            dl.AddRectFilled(origin, origin + boxSize, WheelTheme.ToU32(0.045f, 0.052f, 0.072f, 0.72f), 6f);
+            dl.AddRect(origin, origin + boxSize, WheelTheme.ToU32(0.98f, 0.56f, 0.72f, 0.18f), 6f);
+
+            float previewOuter = MathF.Min(boxSize.X, boxSize.Y) * 0.45f;
+            if (hovered && _previewAtlasRegions.Count > 0)
+            {
+                float totalNominal = _config.OuterRadius + WheelOverlay.AtlasOuterRingGap + WheelOverlay.AtlasOuterRingWidth;
+                float ratio = previewOuter / MathF.Max(1f, totalNominal);
+                float midR = _config.OuterRadius * ratio;
+                float deadR = _config.InnerRadius * ratio * 0.88f;
+                float dist = (ImGui.GetMousePos() - center).Length();
+                if (dist >= deadR && dist <= midR + 6f)
+                {
+                    int hit = WheelOverlay.HitTestSlice(center, ImGui.GetMousePos(), deadR, _previewAtlasRegions.Count);
+                    if (hit >= 0)
+                        _previewAtlasRegionIdx = hit;
+                }
+            }
+
+            if (_previewAtlasRegions.Count > 0)
+            {
+                WheelOverlay.DrawTeleportAtlasVisual(
+                    dl,
+                    center,
+                    _config,
+                    page.Name,
+                    _previewAtlasRegions,
+                    _previewAtlasSubPage,
+                    totalSubPages,
+                    _previewAtlasRegionIdx,
+                    hoveredAethIdx: -1,
+                    innerHoverAnims: ReadOnlySpan<float>.Empty,
+                    outerHoverAnims: ReadOnlySpan<float>.Empty,
+                    ease: 1f,
+                    outerEase: 1f,
+                    invoker: _invoker,
+                    radiusOverride: previewOuter);
+            }
+            else
+            {
+                string msg = "Add friends to preview";
+                Vector2 sz = ImGui.CalcTextSize(msg);
+                dl.AddText(center - sz * 0.5f, WheelTheme.ToU32(WheelTheme.MutedText), msg);
+            }
+
+            dl.AddText(origin + new Vector2(8f, 6f), WheelTheme.ToU32(0.98f, 0.68f, 0.80f, 0.78f), "Hover friend to preview estates");
+
+            ImGui.Spacing();
+            if (totalSubPages > 1)
+            {
+                if (ImGui.Button("< Prev"))
+                    _previewAtlasSubPage = (_previewAtlasSubPage - 1 + totalSubPages) % totalSubPages;
+                ImGui.SameLine();
+                ImGui.TextColored(WheelTheme.MutedText, $"Page {_previewAtlasSubPage + 1} / {totalSubPages}");
+                ImGui.SameLine();
+                if (ImGui.Button("Next >"))
+                    _previewAtlasSubPage = (_previewAtlasSubPage + 1) % totalSubPages;
+            }
+        }
+        ImGui.EndChild();
+
+        ImGui.SameLine();
+
+        // Right Pane: Friend List + Scan Estates
+        ImGui.BeginChild("##FriendAtlasInfoPane", new Vector2(0f, availH), true);
+        {
+            ImGui.TextColored(new Vector4(0.98f, 0.56f, 0.72f, 1.00f), "Dedicated Friend Estate Atlas (2-Ring)");
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            ImGui.BulletText("Inner Ring: Select a friend.");
+            ImGui.BulletText("Outer Ring: Shows their Apartments / Private Estate and Gil cost.");
+            ImGui.BulletText("Select in Outer Ring -> automatically selects the row & starts casting Teleport.");
+            ImGui.Spacing();
+
+            ImGui.BeginDisabled(_config.AtlasFriends.Count >= 20);
+            if (ImGui.Button("+ Add Friend..."))
+            {
+                _friendSearch = string.Empty;
+                _invoker.GameBridge.GetFriends(requestIfEmpty: true);
+                ImGui.OpenPopup("##AtlasFriendPickerPopup");
+            }
+            ImGui.EndDisabled();
+
+            ImGui.SameLine();
+            ImGui.BeginDisabled(_config.AtlasFriends.Count == 0 || _invoker.FriendBridge.IsBusy);
+            if (ImGui.Button("Scan All Estates"))
+                _invoker.FriendBridge.ScanAllFriends(_config.AtlasFriends);
+            ImGui.EndDisabled();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Automatically scan each friend's Apartments / Private Estate list so they appear instantly in the Outer Ring.");
+
+            if (!string.IsNullOrEmpty(_invoker.FriendBridge.StatusMessage))
+            {
+                ImGui.Spacing();
+                ImGui.TextColored(_config.AccentColor, _invoker.FriendBridge.StatusMessage);
+            }
+
+            DrawAtlasFriendPickerPopup();
+
+            ImGui.Spacing();
+            int switchGuard = _config.AtlasRegionSwitchDelayMs;
+            ImGui.SetNextItemWidth(200f);
+            if (ImGui.SliderInt("Anti-Swipe Guard##frGuard", ref switchGuard, 0, 450, "%d ms"))
+            {
+                _config.AtlasRegionSwitchDelayMs = switchGuard;
+                _saveConfig();
+            }
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            ImGui.BeginChild("##FriendAtlasEntries", new Vector2(0f, 0f), false);
+            if (_config.AtlasFriends.Count == 0)
+            {
+                ImGui.TextColored(WheelTheme.MutedText, "No friends added yet. Click '+ Add Friend...', then click 'Scan All Estates'.");
+            }
+            else
+            {
+                int removeIdx = -1;
+                for (int i = 0; i < _config.AtlasFriends.Count; i++)
+                {
+                    var fr = _config.AtlasFriends[i];
+                    ImGui.PushID(i);
+
+                    string lbl = fr.Label;
+                    ImGui.SetNextItemWidth(135f);
+                    if (ImGui.InputText("##frAtlasLbl", ref lbl, 32))
+                    {
+                        fr.Label = lbl;
+                        _saveConfig();
+                    }
+                    ImGui.SameLine();
+                    ImGui.TextColored(WheelTheme.MutedText, fr.Name);
+
+                    float rightX = ImGui.GetContentRegionAvail().X + ImGui.GetCursorPosX() - 86f;
+                    if (rightX > ImGui.GetCursorPosX() + 6f)
+                        ImGui.SameLine(rightX);
+                    else
+                        ImGui.SameLine();
+
+                    ImGui.BeginDisabled(_invoker.FriendBridge.IsBusy);
+                    if (ImGui.SmallButton("Scan"))
+                        _invoker.FriendBridge.ScanSingleFriend(fr);
+                    ImGui.EndDisabled();
+
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton("X"))
+                        removeIdx = i;
+
+                    if (fr.CachedEstates.Count > 0)
+                    {
+                        foreach (var est in fr.CachedEstates)
+                        {
+                            ImGui.TextColored(WheelTheme.OnlineDot, $"   • {est.ShortLabel}");
+                            ImGui.SameLine();
+                            ImGui.TextColored(WheelTheme.GilYellow, $"({est.CostText})");
+                            if (!string.IsNullOrWhiteSpace(est.Address))
+                            {
+                                ImGui.SameLine();
+                                ImGui.TextColored(WheelTheme.MutedText, $"— {est.Address}");
+                            }
+                        }
+                    }
+                    else
+                    {
+                        ImGui.TextColored(WheelTheme.MutedText, "   (Not scanned yet — click 'Scan' or open once from the wheel)");
+                    }
+
+                    ImGui.Spacing();
+                    ImGui.PopID();
+                }
+
+                if (removeIdx >= 0 && removeIdx < _config.AtlasFriends.Count)
+                {
+                    _config.AtlasFriends.RemoveAt(removeIdx);
+                    _saveConfig();
+                }
+            }
+            ImGui.EndChild();
+        }
+        ImGui.EndChild();
+    }
+
+    private void CreateFriendAtlasRing()
+    {
+        string name = _config.Pages.Any(p => string.Equals(p.Name, "Friend Atlas", StringComparison.OrdinalIgnoreCase))
+            ? $"Friend Atlas {_config.Pages.Count + 1}"
+            : "Friend Atlas";
+
+        _config.Pages.Add(new WheelPage
+        {
+            Name = name,
+            IsFriendAtlas = true,
+            DisableInGpose = true,
+        });
+
+        _editPageIndex = _config.Pages.Count - 1;
+        _editSlotIndex = 0;
+        _previewAtlasSubPage = 0;
+        _previewAtlasRegionIdx = 0;
+    }
+
+    private void DrawTeleportAtlasEditor(WheelPage page, float availH)
+    {
+        var allRegions = _invoker.GameBridge.GetTeleportRegions(page.AtlasNewestFirst);
+        int totalSubPages = WheelOverlay.BuildAtlasVisiblePage(allRegions, _config.AtlasFriends, ref _previewAtlasSubPage, _previewAtlasRegions);
+
+        if (_previewAtlasRegions.Count == 0)
+            _previewAtlasRegionIdx = -1;
+        else
+            _previewAtlasRegionIdx = Math.Clamp(_previewAtlasRegionIdx, 0, _previewAtlasRegions.Count - 1);
+
+        // Left Pane: Live 2-Ring Interactive Preview
+        ImGui.BeginChild("##AtlasPreviewPane", new Vector2(310f, availH), true);
+        {
+            float previewH = 260f;
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            Vector2 boxSize = new(ImGui.GetContentRegionAvail().X, previewH);
+            Vector2 center = origin + boxSize * 0.5f;
+
+            ImGui.InvisibleButton("##AtlasPreviewCanvas", boxSize);
+            bool hovered = ImGui.IsItemHovered();
+
+            var dl = ImGui.GetWindowDrawList();
+            dl.AddRectFilled(origin, origin + boxSize, WheelTheme.ToU32(0.045f, 0.052f, 0.072f, 0.72f), 6f);
+            dl.AddRect(origin, origin + boxSize, WheelTheme.ToU32(0.60f, 0.85f, 1.00f, 0.14f), 6f);
+
+            float previewOuter = MathF.Min(boxSize.X, boxSize.Y) * 0.45f;
+            if (hovered && _previewAtlasRegions.Count > 0)
+            {
+                float totalNominal = _config.OuterRadius + WheelOverlay.AtlasOuterRingGap + WheelOverlay.AtlasOuterRingWidth;
+                float ratio = previewOuter / MathF.Max(1f, totalNominal);
+                float midR = _config.OuterRadius * ratio;
+                float deadR = _config.InnerRadius * ratio * 0.88f;
+                float dist = (ImGui.GetMousePos() - center).Length();
+                if (dist >= deadR && dist <= midR + 6f)
+                {
+                    int hit = WheelOverlay.HitTestSlice(center, ImGui.GetMousePos(), deadR, _previewAtlasRegions.Count);
+                    if (hit >= 0)
+                        _previewAtlasRegionIdx = hit;
+                }
+            }
+
+            if (_previewAtlasRegions.Count > 0)
+            {
+                WheelOverlay.DrawTeleportAtlasVisual(
+                    dl,
+                    center,
+                    _config,
+                    page.Name,
+                    _previewAtlasRegions,
+                    _previewAtlasSubPage,
+                    totalSubPages,
+                    _previewAtlasRegionIdx,
+                    hoveredAethIdx: -1,
+                    innerHoverAnims: ReadOnlySpan<float>.Empty,
+                    outerHoverAnims: ReadOnlySpan<float>.Empty,
+                    ease: 1f,
+                    outerEase: 1f,
+                    invoker: _invoker,
+                    radiusOverride: previewOuter);
+            }
+            else
+            {
+                string msg = "Login to preview regions";
+                Vector2 sz = ImGui.CalcTextSize(msg);
+                dl.AddText(center - sz * 0.5f, WheelTheme.ToU32(WheelTheme.MutedText), msg);
+            }
+
+            dl.AddText(origin + new Vector2(8f, 6f), WheelTheme.ToU32(0.65f, 0.80f, 0.96f, 0.72f), "Hover inner ring to preview");
+
+            ImGui.Spacing();
+            if (totalSubPages > 1)
+            {
+                if (ImGui.Button("< Prev Page"))
+                    _previewAtlasSubPage = (_previewAtlasSubPage - 1 + totalSubPages) % totalSubPages;
+                ImGui.SameLine();
+                ImGui.TextColored(WheelTheme.MutedText, $"Page {_previewAtlasSubPage + 1} / {totalSubPages}");
+                ImGui.SameLine();
+                if (ImGui.Button("Next Page >"))
+                    _previewAtlasSubPage = (_previewAtlasSubPage + 1) % totalSubPages;
+            }
+        }
+        ImGui.EndChild();
+
+        ImGui.SameLine();
+
+        // Right Pane: Atlas Controls & Detected Regions List
+        ImGui.BeginChild("##AtlasInfoPane", new Vector2(0f, availH), true);
+        {
+            ImGui.TextColored(_config.AccentColor, "Concentric 2-Ring Teleport Atlas");
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            ImGui.TextWrapped("This ring is populated automatically from your character's unlocked Regions & Aetherytes:");
+            ImGui.BulletText("Inner Ring: Choose an unlocked Region (Home & Favs, La Noscea, Black Shroud, Thanalan, etc.)");
+            ImGui.BulletText("Outer Ring: Dynamically expands with all unlocked Aetherytes in that region.");
+            ImGui.BulletText("Mouse Scroll: Cycle region pages when more than 10 regions are unlocked.");
+            ImGui.Spacing();
+
+            bool newestFirst = page.AtlasNewestFirst;
+            if (ImGui.Checkbox("Show newest unlocked expansion regions on Page 1", ref newestFirst))
+            {
+                page.AtlasNewestFirst = newestFirst;
+                _previewAtlasSubPage = 0;
+                _saveConfig();
+            }
+
+            int switchGuard = _config.AtlasRegionSwitchDelayMs;
+            ImGui.SetNextItemWidth(220f);
+            if (ImGui.SliderInt("Region Switch Guard (Anti-Swipe)", ref switchGuard, 0, 450, "%d ms"))
+            {
+                _config.AtlasRegionSwitchDelayMs = switchGuard;
+                _saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Dwell time required to switch regions while the Outer Ring is already open, preventing fast cross-ring swipes from accidentally switching regions. (0 ms = instant, Left-Click = switch immediately)");
+
+            ImGui.Spacing();
+            if (ImGui.Button("Refresh Aetheryte List"))
+                _invoker.GameBridge.RefreshAetherytes(force: true);
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            // Friend Estates Outer Ring Manager
+            ImGui.TextColored(new Vector4(0.98f, 0.56f, 0.72f, 1.00f), $"Friend Estates Outer Ring ({_config.AtlasFriends.Count}/12)");
+            ImGui.SameLine(0f, 12f);
+            ImGui.BeginDisabled(_config.AtlasFriends.Count >= 12);
+            if (ImGui.SmallButton("+ Add Friend..."))
+            {
+                _friendSearch = string.Empty;
+                _invoker.GameBridge.GetFriends(requestIfEmpty: true);
+                ImGui.OpenPopup("##AtlasFriendPickerPopup");
+            }
+            ImGui.EndDisabled();
+
+            DrawAtlasFriendPickerPopup();
+
+            if (_config.AtlasFriends.Count == 0)
+            {
+                ImGui.TextColored(WheelTheme.MutedText, "No friends added yet. Click '+ Add Friend...' to display the 'Friends' sector in the Atlas Inner Ring.");
+            }
+            else
+            {
+                int removeFriendIdx = -1;
+                for (int i = 0; i < _config.AtlasFriends.Count; i++)
+                {
+                    var fr = _config.AtlasFriends[i];
+                    ImGui.PushID(i);
+                    string lbl = fr.Label;
+                    ImGui.SetNextItemWidth(160f);
+                    if (ImGui.InputText("##atlasFrLabel", ref lbl, 32))
+                    {
+                        fr.Label = lbl;
+                        _saveConfig();
+                    }
+                    ImGui.SameLine();
+                    ImGui.TextColored(WheelTheme.MutedText, fr.Name);
+                    ImGui.SameLine(ImGui.GetContentRegionAvail().X + ImGui.GetCursorPosX() - 26f);
+                    if (ImGui.SmallButton("X"))
+                        removeFriendIdx = i;
+                    ImGui.PopID();
+                }
+
+                if (removeFriendIdx >= 0 && removeFriendIdx < _config.AtlasFriends.Count)
+                {
+                    _config.AtlasFriends.RemoveAt(removeFriendIdx);
+                    _saveConfig();
+                }
+            }
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+            ImGui.TextColored(WheelTheme.MutedText, $"Detected Regions ({allRegions.Count}):");
+
+            ImGui.BeginChild("##AtlasRegionList", new Vector2(0f, 0f), false);
+            for (int i = 0; i < allRegions.Count; i++)
+            {
+                var r = allRegions[i];
+                string prefix = r.IsHomeAndFavs ? "[★]" : " · ";
+                if (ImGui.TreeNode($"{prefix} {r.Name} ({r.Aetherytes.Count})##reg_tree_{i}"))
+                {
+                    foreach (var a in r.Aetherytes)
+                        ImGui.TextColored(WheelTheme.MutedText, $"  - {a.DisplayName}  ({a.CostText})");
+                    ImGui.TreePop();
+                }
+            }
+            ImGui.EndChild();
+        }
+        ImGui.EndChild();
+    }
+
+    private void DrawAtlasFriendPickerPopup()
+    {
+        ImGui.SetNextWindowSize(new Vector2(460f, 380f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup("##AtlasFriendPickerPopup"))
+            return;
+
+        ImGui.TextColored(new Vector4(0.98f, 0.56f, 0.72f, 1.00f), "Add Friend to Teleport Atlas (Outer Ring)");
+        ImGui.SameLine(ImGui.GetContentRegionAvail().X - 66f);
+        if (ImGui.SmallButton("Refresh"))
+            _invoker.GameBridge.GetFriends(requestIfEmpty: true);
+
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputTextWithHint("##atlasFrSearch", "Search friend name or FC tag...", ref _friendSearch, 64);
+        ImGui.Separator();
+
+        ImGui.BeginChild("##atlasFrList", new Vector2(0f, -32f), false);
+        var friends = _invoker.GameBridge.GetFriends(requestIfEmpty: false);
+        if (friends.Count == 0)
+        {
+            ImGui.TextWrapped("Friend List is not loaded yet. Open the in-game Friend List (press 'O') once, then click 'Refresh'.");
+        }
+        else
+        {
+            foreach (var f in friends)
+            {
+                if (!string.IsNullOrWhiteSpace(_friendSearch) &&
+                    !f.Name.Contains(_friendSearch, StringComparison.OrdinalIgnoreCase) &&
+                    !f.FcTag.Contains(_friendSearch, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                bool alreadyAdded = _config.AtlasFriends.Any(x => x.ContentId == f.ContentId);
+                string fcPart = string.IsNullOrWhiteSpace(f.FcTag) ? string.Empty : $" «{f.FcTag}»";
+                string srvTag = f.IsOtherServer ? " [Cross-World]" : string.Empty;
+                string addedTag = alreadyAdded ? " [Added]" : string.Empty;
+                string row = $"{f.Name}{fcPart}{srvTag}{addedTag}";
+
+                if (alreadyAdded || f.IsOtherServer)
+                    ImGui.PushStyleColor(ImGuiCol.Text, WheelTheme.MutedText);
+
+                ImGui.BeginDisabled(alreadyAdded || _config.AtlasFriends.Count >= 20);
+                if (ImGui.Selectable($"{row}##atlas_pick_fr_{f.ContentId}"))
+                {
+                    int sp = f.Name.IndexOf(' ');
+                    _config.AtlasFriends.Add(new AtlasFriendEntry
+                    {
+                        ContentId = f.ContentId,
+                        Name = f.Name,
+                        Label = sp > 0 ? f.Name[..sp] : f.Name,
+                    });
+                    _saveConfig();
+                }
+                ImGui.EndDisabled();
+
+                if (alreadyAdded || f.IsOtherServer)
+                    ImGui.PopStyleColor();
+            }
+        }
+        ImGui.EndChild();
+
+        if (ImGui.Button("Done", new Vector2(-1f, 0f)))
+            ImGui.CloseCurrentPopup();
+
+        ImGui.EndPopup();
+    }
+
+    private void CreateTeleportAtlasRing()
+    {
+        _invoker.GameBridge.RefreshAetherytes(force: true);
+        string name = _config.Pages.Any(p => string.Equals(p.Name, "Teleport Atlas", StringComparison.OrdinalIgnoreCase))
+            ? $"Teleport Atlas {_config.Pages.Count + 1}"
+            : "Teleport Atlas";
+
+        _config.Pages.Add(new WheelPage
+        {
+            Name = name,
+            IsTeleportAtlas = true,
+            AtlasNewestFirst = true,
+            DisableInGpose = true,
+        });
+
+        _editPageIndex = _config.Pages.Count - 1;
+        _editSlotIndex = 0;
+        _previewAtlasSubPage = 0;
+        _previewAtlasRegionIdx = 0;
     }
 
     private void DrawInteractivePreview(WheelPage page)
@@ -442,7 +1005,9 @@ public sealed class SettingsWindow
             {
                 WheelActionType.SwitchPage  => "[Ring]",
                 WheelActionType.GameCommand => "[Game]",
-                WheelActionType.MultiAction => $"[Combo×{slot.ComboSteps.Count}]",
+                WheelActionType.MultiAction  => $"[Combo×{slot.ComboSteps.Count}]",
+                WheelActionType.Teleport     => avail ? "[TP]" : "[OFF]",
+                WheelActionType.FriendEstate => avail ? "[Friend]" : "[OFF]",
                 _ => avail ? "[ON]" : "[OFF]",
             };
 
@@ -507,6 +1072,8 @@ public sealed class SettingsWindow
             "Switch Wheel Ring / Page",
             "Run Native FFXIV Command (/gpose, /visor, ...)",
             "Multi-Action / Studio Combo (Multiple Steps)",
+            "Auto Teleport (Aetheryte / Estate)",
+            "Friend Estate Teleport (from Friend List)",
         ];
         ImGui.SetNextItemWidth(-1f);
         if (ImGui.Combo("Action##slotAction", ref actionType, actionNames, actionNames.Length))
@@ -514,6 +1081,10 @@ public sealed class SettingsWindow
             slot.ActionType = (WheelActionType)actionType;
             if (slot.ActionType == WheelActionType.MultiAction && slot.ComboSteps.Count == 0)
                 slot.ComboSteps.Add(new WheelComboStep { ActionType = WheelActionType.PluginMainUi });
+            else if (slot.ActionType == WheelActionType.Teleport && slot.GameIconId == 0)
+                slot.GameIconId = 111u;
+            else if (slot.ActionType == WheelActionType.FriendEstate && slot.IconCode == 0xF12E)
+                slot.IconCode = 0xF015; // Home
             _saveConfig();
         }
 
@@ -580,7 +1151,7 @@ public sealed class SettingsWindow
 
             bool cmdOk = _invoker.IsSlotAvailable(slot, _config);
             ImGui.TextColored(cmdOk ? WheelTheme.OnlineDot : WheelTheme.MutedText,
-                cmdOk ? "Command terdaftar dan siap dijalankan." : "Command belum terdeteksi di Dalamud saat ini.");
+                cmdOk ? "Command is registered and ready to execute." : "Command is not currently registered in Dalamud.");
         }
         else if (slot.ActionType == WheelActionType.SwitchPage)
         {
@@ -599,7 +1170,7 @@ public sealed class SettingsWindow
                 }
                 ImGui.EndCombo();
             }
-            ImGui.TextColored(WheelTheme.MutedText, "Tips: Hover selama ~0.3 detik saat Hold-to-Open untuk pindah ring otomatis!");
+            ImGui.TextColored(WheelTheme.MutedText, "Tip: Hover for ~0.3s in Hold-to-Open mode to auto-switch rings!");
         }
         else if (slot.ActionType == WheelActionType.GameCommand)
         {
@@ -631,11 +1202,21 @@ public sealed class SettingsWindow
         {
             DrawComboEditor(slot);
         }
+        else if (slot.ActionType == WheelActionType.Teleport)
+        {
+            DrawTeleportEditor(slot);
+        }
+        else if (slot.ActionType == WheelActionType.FriendEstate)
+        {
+            DrawFriendEstateEditor(slot);
+        }
 
         // Shared popups for Slot & Combo Steps
         DrawInstalledPluginPickerPopup(slot);
         DrawCommandPickerPopup(slot, isFallback: false);
         DrawCommandPickerPopup(slot, isFallback: true);
+        DrawAetherytePickerPopup(slot);
+        DrawFriendPickerPopup(slot);
 
         ImGui.Spacing();
         ImGui.Separator();
@@ -665,9 +1246,248 @@ public sealed class SettingsWindow
         }
     }
 
+    private void DrawFriendEstateEditor(WheelSlot slot)
+    {
+        string target = slot.Target;
+        float pickBtnW = 156f;
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - pickBtnW - 8f);
+        if (ImGui.InputTextWithHint("##friendTarget", "ContentId|FriendName (use picker button)", ref target, 96))
+        {
+            slot.Target = target;
+            _saveConfig();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Pick Friend...", new Vector2(pickBtnW, 0f)))
+        {
+            _friendSearch = string.Empty;
+            _invoker.GameBridge.GetFriends(requestIfEmpty: true);
+            ImGui.OpenPopup("##FriendPickerPopup");
+        }
+
+        if (GameBridge.TryParseFriendContentId(slot.Target, out _))
+        {
+            string friendName = GameBridge.ExtractFriendDisplayName(slot.Target);
+            ImGui.TextColored(WheelTheme.OnlineDot, $"Ready to open Estate Teleportation for: {friendName}");
+            ImGui.TextColored(WheelTheme.MutedText, "Opens your friend's Estate Teleportation window directly without opening Friend List.");
+        }
+        else
+        {
+            ImGui.TextColored(WheelTheme.MutedText, "Click 'Pick Friend...' to choose a friend from your Friend List.");
+        }
+    }
+
+    private void DrawFriendPickerPopup(WheelSlot slot)
+    {
+        ImGui.SetNextWindowSize(new Vector2(460f, 380f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup("##FriendPickerPopup"))
+            return;
+
+        ImGui.TextColored(_config.AccentColor, "Friend List (Estate Teleportation)");
+        ImGui.SameLine(ImGui.GetContentRegionAvail().X - 66f);
+        if (ImGui.SmallButton("Refresh"))
+            _invoker.GameBridge.GetFriends(requestIfEmpty: true);
+
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputTextWithHint("##friendSearch", "Search friend name or FC tag...", ref _friendSearch, 64);
+        ImGui.Separator();
+
+        ImGui.BeginChild("##friendPickerList", new Vector2(0f, -32f), false);
+        var friends = _invoker.GameBridge.GetFriends(requestIfEmpty: false);
+        if (friends.Count == 0)
+        {
+            ImGui.TextWrapped("Friend List is not loaded yet. Open the in-game Friend List (press 'O') once, then click 'Refresh' in the top right.");
+        }
+        else
+        {
+            foreach (var f in friends)
+            {
+                if (!string.IsNullOrWhiteSpace(_friendSearch) &&
+                    !f.Name.Contains(_friendSearch, StringComparison.OrdinalIgnoreCase) &&
+                    !f.FcTag.Contains(_friendSearch, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string fcPart = string.IsNullOrWhiteSpace(f.FcTag) ? string.Empty : $" «{f.FcTag}»";
+                string srvTag = f.IsOtherServer ? " [Cross-World]" : string.Empty;
+                string row = $"{f.Name}{fcPart}{srvTag}";
+
+                if (f.IsOtherServer)
+                    ImGui.PushStyleColor(ImGuiCol.Text, WheelTheme.MutedText);
+
+                if (ImGui.Selectable($"{row}##pick_fr_{f.ContentId}"))
+                {
+                    slot.Target = $"{f.ContentId}|{f.Name}";
+                    int sp = f.Name.IndexOf(' ');
+                    slot.Label = sp > 0 ? f.Name[..sp] : f.Name;
+                    if (slot.GameIconId == 0 && slot.IconCode == 0)
+                        slot.IconCode = 0xF015; // Home
+                    _saveConfig();
+                    ImGui.CloseCurrentPopup();
+                }
+
+                if (f.IsOtherServer)
+                    ImGui.PopStyleColor();
+            }
+        }
+        ImGui.EndChild();
+
+        if (ImGui.Button("Close", new Vector2(-1f, 0f)))
+            ImGui.CloseCurrentPopup();
+
+        ImGui.EndPopup();
+    }
+
+    private void DrawTeleportEditor(WheelSlot slot)
+    {
+        string target = slot.Target;
+        float pickBtnW = 156f;
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - pickBtnW - 8f);
+        if (ImGui.InputTextWithHint("##tpTarget", "AetheryteId:SubIndex (use picker button)", ref target, 32))
+        {
+            slot.Target = target;
+            _saveConfig();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Pick Aetheryte...", new Vector2(pickBtnW, 0f)))
+        {
+            _aetheryteSearch = string.Empty;
+            _invoker.GameBridge.RefreshAetherytes(force: true);
+            ImGui.OpenPopup("##AetherytePickerPopup");
+        }
+
+        if (GameBridge.TryParseTeleportTarget(slot.Target, out uint aethId, out byte subIdx) &&
+            _invoker.GameBridge.TryGetAetheryte(aethId, subIdx, out var snap))
+        {
+            string zoneSuffix = string.IsNullOrWhiteSpace(snap.ZoneName) ? string.Empty : $" ({snap.ZoneName})";
+            ImGui.TextColored(WheelTheme.OnlineDot, $"Unlocked: {snap.DisplayName}{zoneSuffix}  ·  {snap.CostText}");
+        }
+        else if (!string.IsNullOrWhiteSpace(slot.Target))
+        {
+            ImGui.TextColored(WheelTheme.Warning, $"Aetheryte \"{slot.Target}\" is not unlocked on this character or is invalid.");
+        }
+        else
+        {
+            ImGui.TextColored(WheelTheme.MutedText, "Click 'Pick Aetheryte...' to choose a city, estate, or apartment destination.");
+        }
+    }
+
+    private void DrawAetherytePickerPopup(WheelSlot slot)
+    {
+        ImGui.SetNextWindowSize(new Vector2(480f, 390f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup("##AetherytePickerPopup"))
+            return;
+
+        ImGui.TextColored(_config.AccentColor, "Unlocked Aetherytes & Estates");
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputTextWithHint("##aethSearch", "Search city, zone, estate, apartment...", ref _aetheryteSearch, 64);
+        ImGui.Separator();
+
+        ImGui.BeginChild("##aethPickerList", new Vector2(0f, -32f), false);
+        var list = _invoker.GameBridge.GetUnlockedAetherytes();
+        if (list.Count == 0)
+        {
+            ImGui.TextColored(WheelTheme.MutedText, "No Aetherytes available yet (make sure your character is logged in).");
+        }
+        else
+        {
+            foreach (var a in list)
+            {
+                if (!string.IsNullOrWhiteSpace(_aetheryteSearch) &&
+                    !a.DisplayName.Contains(_aetheryteSearch, StringComparison.OrdinalIgnoreCase) &&
+                    !a.ZoneName.Contains(_aetheryteSearch, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string tag = a.HouseKind switch
+                {
+                    AetheryteHouseKind.PrivateHouse => "[My House]",
+                    AetheryteHouseKind.FcHouse      => "[FC House]",
+                    AetheryteHouseKind.Apartment    => "[Apt]",
+                    AetheryteHouseKind.SharedHouse  => "[Shared]",
+                    _ => a.IsFavourite ? "[Fav]" : ((a.IsFree || a.GilCost == 0) ? "[Free]" : "     "),
+                };
+                string zone = string.IsNullOrWhiteSpace(a.ZoneName) ? string.Empty : $"  ({a.ZoneName})";
+                string row = $"{tag} {a.DisplayName}{zone}  —  {a.CostText}";
+
+                if (ImGui.Selectable($"{row}##pick_aeth_{a.AetheryteId}_{a.SubIndex}"))
+                {
+                    slot.Target = a.TargetKey;
+                    slot.Label = ShortenAetheryteLabel(a);
+                    slot.GameIconId = 111u; // Native Teleport icon
+                    _saveConfig();
+                    ImGui.CloseCurrentPopup();
+                }
+            }
+        }
+        ImGui.EndChild();
+
+        if (ImGui.Button("Close", new Vector2(-1f, 0f)))
+            ImGui.CloseCurrentPopup();
+
+        ImGui.EndPopup();
+    }
+
+    private void CreateTeleportRingFromFavorites()
+    {
+        var list = _invoker.GameBridge.GetUnlockedAetherytes(forceRefresh: true);
+        var picks = list.Where(a => a.IsHousing || a.IsFavourite || a.GilCost == 0).Take(7).ToList();
+        if (picks.Count < 4)
+            picks = list.Take(7).ToList();
+
+        var tpPage = new WheelPage
+        {
+            Name = _config.Pages.Any(p => string.Equals(p.Name, "Teleport", StringComparison.OrdinalIgnoreCase))
+                ? $"Teleport {_config.Pages.Count + 1}"
+                : "Teleport",
+        };
+
+        foreach (var a in picks)
+        {
+            tpPage.Slots.Add(new WheelSlot
+            {
+                Label = ShortenAetheryteLabel(a),
+                ActionType = WheelActionType.Teleport,
+                Target = a.TargetKey,
+                GameIconId = 111u,
+                IconCode = 0xF14E,
+            });
+        }
+
+        if (_config.Pages.Count > 0)
+        {
+            tpPage.Slots.Add(new WheelSlot
+            {
+                Label = _config.Pages[0].Name,
+                ActionType = WheelActionType.SwitchPage,
+                Target = _config.Pages[0].Name,
+                IconCode = 0xF015,
+            });
+        }
+
+        _config.Pages.Add(tpPage);
+        _editPageIndex = _config.Pages.Count - 1;
+        _editSlotIndex = 0;
+    }
+
+    private static string ShortenAetheryteLabel(AetheryteSnapshot a)
+    {
+        return a.HouseKind switch
+        {
+            AetheryteHouseKind.PrivateHouse => "My House",
+            AetheryteHouseKind.FcHouse      => "FC House",
+            AetheryteHouseKind.Apartment    => "Apartment",
+            AetheryteHouseKind.SharedHouse  => "Shared House",
+            _ when a.DisplayName.StartsWith("Limsa Lominsa", StringComparison.OrdinalIgnoreCase)   => "Limsa",
+            _ when a.DisplayName.StartsWith("New Gridania", StringComparison.OrdinalIgnoreCase)    => "Gridania",
+            _ when a.DisplayName.StartsWith("Ul'dah", StringComparison.OrdinalIgnoreCase)          => "Ul'dah",
+            _ when a.DisplayName.StartsWith("The Gold Saucer", StringComparison.OrdinalIgnoreCase) => "Gold Saucer",
+            _ => a.DisplayName,
+        };
+    }
+
     private void DrawComboEditor(WheelSlot slot)
     {
-        ImGui.TextColored(WheelTheme.MutedText, "Langkah-langkah yang dijalankan bersamaan (berurutan):");
+        ImGui.TextColored(WheelTheme.MutedText, "Action steps executed sequentially in one click:");
         if (ImGui.SmallButton("+ Add Step"))
         {
             slot.ComboSteps.Add(new WheelComboStep { ActionType = WheelActionType.PluginMainUi });
@@ -825,7 +1645,7 @@ public sealed class SettingsWindow
     {
         if (string.IsNullOrWhiteSpace(slot.Target))
         {
-            ImGui.TextColored(WheelTheme.MutedText, "Pilih plugin dari 'Pick Plugin...' atau ketik InternalName.");
+            ImGui.TextColored(WheelTheme.MutedText, "Choose a plugin via 'Pick Plugin...' or enter its InternalName.");
             return;
         }
 
@@ -835,21 +1655,21 @@ public sealed class SettingsWindow
             {
                 string uiCaps = (snap.HasMainUi, snap.HasConfigUi) switch
                 {
-                    (true, true) => "Main UI & Config UI tersedia",
-                    (true, false) => "Main UI tersedia",
-                    (false, true) => "Hanya Config UI",
-                    _ => "Tanpa UI standar — isi Fallback Command atau mode Slash Command",
+                    (true, true) => "Main UI & Config UI available",
+                    (true, false) => "Main UI available",
+                    (false, true) => "Config UI only",
+                    _ => "No standard UI — set a Fallback Command or use Slash Command mode",
                 };
                 ImGui.TextColored(WheelTheme.OnlineDot, $"Loaded: {snap.Name}  ·  {uiCaps}");
             }
             else
             {
-                ImGui.TextColored(WheelTheme.Warning, $"Terpasang tetapi tidak aktif (disabled): {snap.Name}");
+                ImGui.TextColored(WheelTheme.Warning, $"Installed but currently disabled: {snap.Name}");
             }
         }
         else
         {
-            ImGui.TextColored(WheelTheme.MutedText, $"Plugin \"{slot.Target}\" tidak ditemukan di daftar terpasang.");
+            ImGui.TextColored(WheelTheme.MutedText, $"Plugin \"{slot.Target}\" was not found among installed plugins.");
         }
     }
 
@@ -861,7 +1681,7 @@ public sealed class SettingsWindow
 
         ImGui.TextColored(_config.AccentColor, "Installed Dalamud Plugins");
         ImGui.SetNextItemWidth(-1f);
-        ImGui.InputTextWithHint("##pluginSearch", "Cari nama plugin...", ref _pluginSearch, 64);
+        ImGui.InputTextWithHint("##pluginSearch", "Search plugin name...", ref _pluginSearch, 64);
         ImGui.Separator();
 
         ImGui.BeginChild("##pluginPickerList", new Vector2(0f, -32f), false);
@@ -924,7 +1744,7 @@ public sealed class SettingsWindow
 
         ImGui.TextColored(_config.AccentColor, "Registered Dalamud Commands");
         ImGui.SetNextItemWidth(-1f);
-        ImGui.InputTextWithHint("##cmdSearch", "Cari /command atau deskripsi...", ref _commandSearch, 64);
+        ImGui.InputTextWithHint("##cmdSearch", "Search /command or description...", ref _commandSearch, 64);
         ImGui.Separator();
 
         ImGui.BeginChild("##cmdPickerList", new Vector2(0f, -32f), false);
@@ -1098,7 +1918,7 @@ public sealed class SettingsWindow
     {
         if (ImGui.BeginPopup("##NewRingPopup"))
         {
-            ImGui.TextUnformatted("Nama Ring Baru:");
+            ImGui.TextUnformatted("New Ring Name:");
             ImGui.SetNextItemWidth(220f);
             bool enter = ImGui.InputText("##newRingName", ref _newPageName, 40, ImGuiInputTextFlags.EnterReturnsTrue);
             if (ImGui.Button("Create") || enter)
@@ -1126,7 +1946,7 @@ public sealed class SettingsWindow
 
         if (ImGui.BeginPopup("##RenameRingPopup"))
         {
-            ImGui.TextUnformatted("Ganti Nama Ring:");
+            ImGui.TextUnformatted("Rename Ring:");
             ImGui.SetNextItemWidth(220f);
             bool enter = ImGui.InputText("##renameRingInput", ref _newPageName, 40, ImGuiInputTextFlags.EnterReturnsTrue);
             if (ImGui.Button("Save") || enter)
@@ -1199,7 +2019,7 @@ public sealed class SettingsWindow
             !_config.BlockWhenGameChatActive)
         {
             ImGui.TextColored(WheelTheme.Warning,
-                "Tips: Aktifkan 'Block hotkey while typing in FFXIV chat' di bawah agar tombol huruf tidak terpicu saat chat.");
+                "Tip: Enable 'Block hotkeys while typing in FFXIV Chat Box' below so letter keys don't trigger while chatting.");
         }
 
         ImGui.Spacing();
@@ -1237,6 +2057,14 @@ public sealed class SettingsWindow
                         _saveConfig();
                     }
                 }
+            }
+
+            ImGui.SameLine(445f);
+            bool disGpose = p.DisableInGpose;
+            if (ImGui.Checkbox($"Disable in GPose##dis_gp_p_{i}", ref disGpose))
+            {
+                p.DisableInGpose = disGpose;
+                _saveConfig();
             }
         }
 
@@ -1326,6 +2154,20 @@ public sealed class SettingsWindow
         if (ImGui.Checkbox("Disable hotkey during story cutscenes (GPose always allowed)", ref disableCutscene))
         {
             _config.DisableInCutscene = disableCutscene;
+            _saveConfig();
+        }
+
+        bool disableCombat = _config.DisableInCombat;
+        if (ImGui.Checkbox("Disable hotkey during Combat", ref disableCombat))
+        {
+            _config.DisableInCombat = disableCombat;
+            _saveConfig();
+        }
+
+        bool disableDuty = _config.DisableInDuty;
+        if (ImGui.Checkbox("Disable hotkey inside Duty / Instances (GPose Explorer Mode still allowed)", ref disableDuty))
+        {
+            _config.DisableInDuty = disableDuty;
             _saveConfig();
         }
 
@@ -1485,7 +2327,7 @@ public sealed class SettingsWindow
         ImGui.Separator();
         ImGui.Spacing();
 
-        ImGui.TextWrapped("Salin seluruh susunan ring, slot, ikon, warna, dan pengaturan QuickWheel ke clipboard sebagai satu kode ringkas untuk backup atau berbagi profil.");
+        ImGui.TextWrapped("Copy your entire QuickWheel setup (rings, slots, icons, colors, and settings) to your clipboard as a compact shareable code for backup or sharing.");
         ImGui.Spacing();
 
         if (ImGui.Button("Copy Export Code to Clipboard", new Vector2(240f, 0f)))
@@ -1494,12 +2336,12 @@ public sealed class SettingsWindow
             {
                 string code = WheelConfig.ExportToCode(_config);
                 ImGui.SetClipboardText(code);
-                _importExportStatus = $"Berhasil menyalin kode export ke clipboard ({code.Length} karakter).";
+                _importExportStatus = $"Copied export code to clipboard ({code.Length} characters).";
                 _importExportError = false;
             }
             catch (Exception ex)
             {
-                _importExportStatus = $"Gagal export: {ex.Message}";
+                _importExportStatus = $"Export failed: {ex.Message}";
                 _importExportError = true;
             }
         }
@@ -1510,7 +2352,7 @@ public sealed class SettingsWindow
         ImGui.Separator();
         ImGui.Spacing();
 
-        ImGui.TextWrapped("Tempel kode export (QW1:...) atau JSON konfigurasi QuickWheel di bawah ini, lalu klik 'Import & Apply'.");
+        ImGui.TextWrapped("Paste a QuickWheel export code (QW1:...) or JSON configuration below, then click 'Import & Apply'.");
         ImGui.Spacing();
 
         if (ImGui.Button("Paste from Clipboard"))
@@ -1526,7 +2368,7 @@ public sealed class SettingsWindow
                 _editPageIndex = 0;
                 _editSlotIndex = 0;
                 _saveConfig();
-                _importExportStatus = $"Berhasil mengimpor {_config.Pages.Count} ring!";
+                _importExportStatus = $"Successfully imported {_config.Pages.Count} ring(s)!";
                 _importExportError = false;
             }
             else

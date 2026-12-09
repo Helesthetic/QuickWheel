@@ -22,6 +22,7 @@ public static class WheelTheme
     public static readonly Vector4 OnlineDot  = new(0.26f, 0.92f, 0.58f, 1.00f);
     public static readonly Vector4 SwitchDot  = new(0.46f, 0.78f, 1.00f, 1.00f);
     public static readonly Vector4 OfflineDot = new(0.54f, 0.58f, 0.68f, 0.52f);
+    public static readonly Vector4 GilYellow  = new(1.00f, 0.84f, 0.30f, 1.00f);
     public static readonly Vector4 MutedText  = new(0.62f, 0.67f, 0.77f, 0.92f);
     public static readonly Vector4 Danger     = new(0.98f, 0.42f, 0.40f, 1.00f);
     public static readonly Vector4 Warning    = new(1.00f, 0.78f, 0.28f, 1.00f);
