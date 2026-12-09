@@ -619,7 +619,7 @@ public sealed class SettingsWindow
     private void DrawTeleportAtlasEditor(WheelPage page, float availH)
     {
         var allRegions = _invoker.GameBridge.GetTeleportRegions(page.AtlasNewestFirst);
-        int totalSubPages = WheelOverlay.BuildAtlasVisiblePage(allRegions, _config.AtlasFriends, ref _previewAtlasSubPage, _previewAtlasRegions);
+        int totalSubPages = WheelOverlay.BuildAtlasVisiblePage(allRegions, ref _previewAtlasSubPage, _previewAtlasRegions);
 
         if (_previewAtlasRegions.Count == 0)
             _previewAtlasRegionIdx = -1;
@@ -735,57 +735,6 @@ public sealed class SettingsWindow
             ImGui.Spacing();
             if (ImGui.Button("Refresh Aetheryte List"))
                 _invoker.GameBridge.RefreshAetherytes(force: true);
-
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-
-            // Friend Estates Outer Ring Manager
-            ImGui.TextColored(new Vector4(0.98f, 0.56f, 0.72f, 1.00f), $"Friend Estates Outer Ring ({_config.AtlasFriends.Count}/12)");
-            ImGui.SameLine(0f, 12f);
-            ImGui.BeginDisabled(_config.AtlasFriends.Count >= 12);
-            if (ImGui.SmallButton("+ Add Friend..."))
-            {
-                _friendSearch = string.Empty;
-                _invoker.GameBridge.GetFriends(requestIfEmpty: true);
-                ImGui.OpenPopup("##AtlasFriendPickerPopup");
-            }
-            ImGui.EndDisabled();
-
-            DrawAtlasFriendPickerPopup();
-
-            if (_config.AtlasFriends.Count == 0)
-            {
-                ImGui.TextColored(WheelTheme.MutedText, "No friends added yet. Click '+ Add Friend...' to display the 'Friends' sector in the Atlas Inner Ring.");
-            }
-            else
-            {
-                int removeFriendIdx = -1;
-                for (int i = 0; i < _config.AtlasFriends.Count; i++)
-                {
-                    var fr = _config.AtlasFriends[i];
-                    ImGui.PushID(i);
-                    string lbl = fr.Label;
-                    ImGui.SetNextItemWidth(160f);
-                    if (ImGui.InputText("##atlasFrLabel", ref lbl, 32))
-                    {
-                        fr.Label = lbl;
-                        _saveConfig();
-                    }
-                    ImGui.SameLine();
-                    ImGui.TextColored(WheelTheme.MutedText, fr.Name);
-                    ImGui.SameLine(ImGui.GetContentRegionAvail().X + ImGui.GetCursorPosX() - 26f);
-                    if (ImGui.SmallButton("X"))
-                        removeFriendIdx = i;
-                    ImGui.PopID();
-                }
-
-                if (removeFriendIdx >= 0 && removeFriendIdx < _config.AtlasFriends.Count)
-                {
-                    _config.AtlasFriends.RemoveAt(removeFriendIdx);
-                    _saveConfig();
-                }
-            }
 
             ImGui.Spacing();
             ImGui.Separator();

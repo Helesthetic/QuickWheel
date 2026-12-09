@@ -959,7 +959,7 @@ public sealed class WheelOverlay
         else
         {
             var allRegions = _invoker.GameBridge.GetTeleportRegions(page.AtlasNewestFirst);
-            totalSubPages = BuildAtlasVisiblePage(allRegions, config.AtlasFriends, ref _atlasSubPage, _atlasVisibleRegions);
+            totalSubPages = BuildAtlasVisiblePage(allRegions, ref _atlasSubPage, _atlasVisibleRegions);
         }
 
         var io = ImGui.GetIO();
@@ -1319,41 +1319,24 @@ public sealed class WheelOverlay
     }
 
     /// <summary>
-    /// Paginates regions to max 10 slices per Atlas page (pinning Home & Favs and optional Friends at top).
+    /// Paginates regions to max 10 slices per Atlas page (pinning Home & Favs at top).
     /// </summary>
     public static int BuildAtlasVisiblePage(
         IReadOnlyList<TeleportRegionGroup> allRegions,
-        IReadOnlyList<AtlasFriendEntry>? atlasFriends,
         ref int subPage,
         List<TeleportRegionGroup> output)
     {
         output.Clear();
-        bool hasFriends = atlasFriends != null && atlasFriends.Count > 0;
-
-        TeleportRegionGroup? friendsGroup = null;
-        if (hasFriends)
-        {
-            friendsGroup = new TeleportRegionGroup
-            {
-                Name = "Friends",
-                IconId = 66105u, // Party / Social icon
-                ExVersionId = 998u,
-                IsFriendsGroup = true,
-                Friends = atlasFriends!.Take(12).ToList(),
-            };
-        }
 
         if (allRegions.Count == 0)
         {
             subPage = 0;
-            if (friendsGroup != null)
-                output.Add(friendsGroup);
             return 1;
         }
 
         TeleportRegionGroup? pinnedHome = allRegions[0].IsHomeAndFavs ? allRegions[0] : null;
         int startOffset = pinnedHome != null ? 1 : 0;
-        int pinnedCount = (pinnedHome != null ? 1 : 0) + (friendsGroup != null ? 1 : 0);
+        int pinnedCount = pinnedHome != null ? 1 : 0;
         int regularCount = allRegions.Count - startOffset;
         int perPage = Math.Max(1, 10 - pinnedCount);
 
@@ -1362,8 +1345,6 @@ public sealed class WheelOverlay
 
         if (pinnedHome != null)
             output.Add(pinnedHome);
-        if (friendsGroup != null)
-            output.Add(friendsGroup);
 
         int sliceStart = startOffset + subPage * perPage;
         int sliceEnd = Math.Min(allRegions.Count, sliceStart + perPage);
