@@ -20,6 +20,7 @@ public sealed class FriendEstateBridge : IDisposable
         ScanOnly = 1,
         ScanAndTeleportRow = 2,
         PassiveObserve = 3,
+        WaitAfterClick = 4,
     }
 
     private readonly IClientState _clientState;
@@ -194,6 +195,12 @@ public sealed class FriendEstateBridge : IDisposable
             return;
 
         // Safety timeout (if friend has no estate, privacy disabled, or cross-world)
+        if (_mode == PendingMode.WaitAfterClick)
+        {
+            HandleWaitAfterClickTickUnsafe();
+            return;
+        }
+
         if ((DateTime.UtcNow - _startedUtc).TotalSeconds > 2.6)
         {
             string display = string.IsNullOrWhiteSpace(_activeFriend.Label) ? _activeFriend.Name : _activeFriend.Label;
@@ -260,7 +267,8 @@ public sealed class FriendEstateBridge : IDisposable
         if (_mode == PendingMode.ScanAndTeleportRow)
         {
             int matchedIdx = MatchDesiredRow(rows, _targetRowIndex, _targetEstateType, _targetAddress);
-            if (matchedIdx < 0)
+            var listComp = FindFirstComponentList(addon);
+            if (matchedIdx < 0 || listComp == null)
             {
                 // Estates changed; reveal window so player can pick manually instead of clicking wrong row
                 if (addon->RootNode != null)
@@ -270,19 +278,34 @@ public sealed class FriendEstateBridge : IDisposable
                 return;
             }
 
-            _log.Debug("QuickWheel: Firing TeleportHousingFriend callback for {Friend} row {Row} ({Type}).",
+            _log.Debug("QuickWheel: Dispatching ListItemClick on TeleportHousingFriend for {Friend} row {Row} ({Type}).",
                 display, matchedIdx, rows[matchedIdx].EstateType);
 
-            var values = stackalloc AtkValue[2];
-            values[0].SetInt(0);
-            values[1].SetInt(matchedIdx);
-            addon->FireCallback(2, values, true);
-
-            // Ensure addon closes cleanly if callback didn't close it immediately
-            if (addon->IsVisible)
-                addon->Close(true);
+            listComp->SelectItem(matchedIdx, false);
+            listComp->DispatchItemEvent(matchedIdx, AtkEventType.ListItemClick);
 
             StatusMessage = $"Teleport ke {display} ({rows[matchedIdx].ShortLabel}).";
+            _mode = PendingMode.WaitAfterClick;
+            _startedUtc = DateTime.UtcNow;
+            return;
+        }
+    }
+
+    private unsafe void HandleWaitAfterClickTickUnsafe()
+    {
+        var addon = _gameGui.GetAddonByName<AtkUnitBase>(AddonName, 1);
+        if (addon == null || !addon->IsVisible)
+        {
+            // FFXIV cleanly closed TeleportHousingFriend and started casting Teleport!
+            FinishCurrentOperation();
+            return;
+        }
+
+        // If the window is still open after 450ms (e.g., player couldn't teleport), restore visibility safely
+        if ((DateTime.UtcNow - _startedUtc).TotalMilliseconds >= 450)
+        {
+            if (addon->RootNode != null)
+                addon->RootNode->SetAlpha(255);
             FinishCurrentOperation();
         }
     }
