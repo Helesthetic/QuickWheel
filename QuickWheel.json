@@ -1,0 +1,11 @@
+{
+  "Author": "Avalandor",
+  "Name": "QuickWheel",
+  "InternalName": "QuickWheel",
+  "AssemblyVersion": "1.2.0.0",
+  "Punchline": "Ultra-lightweight radial wheel menu to launch Dalamud plugins, game commands, and multi-action studio combos.",
+  "Description": "A minimalist dark-glass radial wheel menu built for zero idle overhead.\n\n• Direct Plugin & Game Command Launch: Open any Dalamud plugin's UI, run slash commands, run native FFXIV commands (/gpose, /visor, /cpose, emotes), or trigger Multi-Action Studio Combos.\n• Hold-to-Open, Toggle, & Per-Ring Hotkeys: Smooth release-to-select workflow with hover auto-switch sub-rings, flick guide, and native chat-input safety.\n• Rich Dark-Glass Customization: Supports native FFXIV Game Icons, FontAwesome icons, Mini Compact Ring preset, icon/label scaling, subtle FFXIV UI sounds, and 1-click Import/Export.\n\nType /wheel or /qwheel to configure.",
+  "ApplicableVersion": "any",
+  "DalamudApiLevel": 15,
+  "Tags": [ "wheel", "radial", "menu", "launcher", "plugins", "gpose", "utility", "ui" ]
+}

@@ -1,0 +1,1614 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.ManagedFontAtlas;
+using QuickWheel.Core;
+
+namespace QuickWheel.UI;
+
+public sealed class SettingsWindow
+{
+    private readonly WheelConfig _config;
+    private readonly PluginInvoker _invoker;
+    private readonly HotkeyController _hotkeys;
+    private readonly IFontHandle _iconFont;
+    private readonly Action _saveConfig;
+    private readonly Action _openWheelNow;
+
+    private int _editPageIndex;
+    private int _editSlotIndex;
+    private int _comboPickerStepIdx = -1;
+    private string _pluginSearch = string.Empty;
+    private string _commandSearch = string.Empty;
+    private string _newPageName = string.Empty;
+    private string _importBuffer = string.Empty;
+    private string _importExportStatus = string.Empty;
+    private bool _importExportError;
+    private readonly float[] _previewHoverAnims = new float[16];
+
+    public bool IsOpen { get; set; }
+
+    private static readonly (int Code, string Name)[] CuratedIcons =
+    [
+        (0,      "Auto Monogram"),
+        (0xF12E, "Puzzle / Plugin"),
+        (0xF0EB, "Lightbulb"),
+        (0xF030, "Camera"),
+        (0xF1B2, "Cube / 3D"),
+        (0xF53F, "Palette"),
+        (0xF553, "Outfit / T-Shirt"),
+        (0xF008, "Film / GPose"),
+        (0xF183, "Pose / Character"),
+        (0xF013, "Gear / Config"),
+        (0xF1DE, "Sliders"),
+        (0xF0D0, "Magic Wand"),
+        (0xF0E7, "Bolt / Combo"),
+        (0xF005, "Star"),
+        (0xF004, "Heart"),
+        (0xF015, "Home"),
+        (0xF14E, "Compass"),
+        (0xF0AD, "Wrench"),
+        (0xF5FD, "Layers"),
+        (0xF120, "Terminal"),
+        (0xF06E, "Eye"),
+        (0xF521, "Crown"),
+        (0xF3A5, "Gem"),
+        (0xF02E, "Bookmark"),
+        (0xF021, "Sync / Refresh"),
+        (0xF04B, "Play"),
+        (0xF03E, "Image"),
+        (0xF11B, "Gamepad"),
+        (0xF07C, "Folder"),
+        (0xF007, "User"),
+        (0xF0C0, "Users"),
+        (0xF1E6, "Plug"),
+    ];
+
+    // Verified standard FFXIV UI / Action / MainCommand game icons
+    private static readonly (uint IconId, string Name)[] CuratedGameIcons =
+    [
+        (66142u, "Group Pose (Camera)"),
+        (66131u, "Idling Camera"),
+        (66126u, "Gear Sets"),
+        (60027u, "Glamour Prism"),
+        (66151u, "Fashion Accessories"),
+        (66135u, "Emotes"),
+        (66136u, "Minion Guide"),
+        (66137u, "Mount Guide"),
+        (66101u, "Character"),
+        (66105u, "Party"),
+        (66111u, "Map"),
+        (66130u, "User Macros"),
+        (66133u, "System Config"),
+        (66134u, "Character Config"),
+        (111u,   "Teleport"),
+        (112u,   "Return"),
+        (104u,   "Sprint"),
+        (66140u, "Portraits"),
+        (66143u, "Adventurer Plate"),
+        (66115u, "Orchestrion"),
+    ];
+
+    private static readonly (string Label, string Cmd, uint GameIcon, int FaIcon)[] GameCommandPresets =
+    [
+        ("GPose",       "/gpose",       66142u, 0xF030),
+        ("Visor",       "/visor",       66101u, 0xF06E),
+        ("Change Pose", "/cpose",       66135u, 0xF183),
+        ("Sit",         "/sit",         66135u, 0xF007),
+        ("Idle Cam",    "/icam",        66131u, 0xF008),
+        ("Countdown",   "/countdown 5", 66130u, 0xF04B),
+    ];
+
+    public SettingsWindow(
+        WheelConfig config,
+        PluginInvoker invoker,
+        HotkeyController hotkeys,
+        IFontHandle iconFont,
+        Action saveConfig,
+        Action openWheelNow)
+    {
+        _config = config;
+        _invoker = invoker;
+        _hotkeys = hotkeys;
+        _iconFont = iconFont;
+        _saveConfig = saveConfig;
+        _openWheelNow = openWheelNow;
+    }
+
+    public void Draw(nint gameHwnd)
+    {
+        if (!IsOpen)
+        {
+            if (_hotkeys.IsRecording)
+                _hotkeys.CancelRecording();
+            return;
+        }
+
+        if (_hotkeys.PollRecording(_config, gameHwnd))
+            _saveConfig();
+
+        _config.EnsureDefaults();
+        ClampSelection();
+
+        using var theme = WheelTheme.Push(_config.AccentColor);
+
+        ImGui.SetNextWindowSize(new Vector2(800f, 580f), ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSizeConstraints(new Vector2(680f, 470f), new Vector2(1340f, 960f));
+
+        bool open = IsOpen;
+        if (ImGui.Begin("QuickWheel  ·  Radial Plugin Launcher###QuickWheelSettings", ref open))
+        {
+            DrawHeaderBar();
+            ImGui.Spacing();
+
+            if (ImGui.BeginTabBar("##QuickWheelTabs"))
+            {
+                if (ImGui.BeginTabItem("Rings & Slots"))
+                {
+                    ImGui.Spacing();
+                    DrawRingsAndSlotsTab();
+                    ImGui.EndTabItem();
+                }
+
+                if (ImGui.BeginTabItem("Hotkey & Behavior"))
+                {
+                    ImGui.Spacing();
+                    DrawHotkeyAndBehaviorTab();
+                    ImGui.EndTabItem();
+                }
+
+                if (ImGui.BeginTabItem("Appearance"))
+                {
+                    ImGui.Spacing();
+                    DrawAppearanceTab();
+                    ImGui.EndTabItem();
+                }
+
+                if (ImGui.BeginTabItem("Import / Export"))
+                {
+                    ImGui.Spacing();
+                    DrawImportExportTab();
+                    ImGui.EndTabItem();
+                }
+
+                ImGui.EndTabBar();
+            }
+        }
+        ImGui.End();
+
+        IsOpen = open;
+    }
+
+    private void DrawHeaderBar()
+    {
+        bool enabled = _config.Enabled;
+        if (ImGui.Checkbox("Enabled", ref enabled))
+        {
+            _config.Enabled = enabled;
+            _saveConfig();
+        }
+
+        ImGui.SameLine(0f, 16f);
+        ImGui.TextColored(WheelTheme.MutedText, $"Global: {HotkeyController.FormatHotkey(_config)}  ·  /wheel");
+
+        float testBtnW = 112f;
+        float rightX = ImGui.GetContentRegionAvail().X + ImGui.GetCursorPosX() - testBtnW;
+        if (rightX > ImGui.GetCursorPosX() + 12f)
+            ImGui.SameLine(rightX);
+        else
+            ImGui.SameLine();
+
+        if (ImGui.Button("Test Wheel", new Vector2(testBtnW, 0f)))
+            _openWheelNow();
+    }
+
+    private void DrawRingsAndSlotsTab()
+    {
+        var page = _config.Pages[_editPageIndex];
+
+        // Page Selector Bar
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("Ring:");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(165f);
+        if (ImGui.BeginCombo("##RingSelector", page.Name))
+        {
+            for (int i = 0; i < _config.Pages.Count; i++)
+            {
+                bool sel = i == _editPageIndex;
+                string hkTag = _config.Pages[i].HotkeyKeyCode > 0
+                    ? $"  [{HotkeyController.FormatPageHotkey(_config.Pages[i])}]"
+                    : string.Empty;
+                if (ImGui.Selectable($"{_config.Pages[i].Name} ({_config.Pages[i].Slots.Count}){hkTag}##ring_{i}", sel))
+                {
+                    _editPageIndex = i;
+                    _editSlotIndex = 0;
+                }
+                if (sel) ImGui.SetItemDefaultFocus();
+            }
+            ImGui.EndCombo();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("+ Ring"))
+        {
+            _newPageName = $"Ring {_config.Pages.Count + 1}";
+            ImGui.OpenPopup("##NewRingPopup");
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Rename"))
+        {
+            _newPageName = page.Name;
+            ImGui.OpenPopup("##RenameRingPopup");
+        }
+
+        ImGui.SameLine();
+        ImGui.BeginDisabled(_config.Pages.Count <= 1);
+        if (ImGui.Button("Delete"))
+        {
+            _config.Pages.RemoveAt(_editPageIndex);
+            _config.EnsureDefaults();
+            ClampSelection();
+            _saveConfig();
+            ImGui.EndDisabled();
+            return;
+        }
+        ImGui.EndDisabled();
+
+        ImGui.SameLine();
+        if (ImGui.Button("Auto-Fill Plugins"))
+        {
+            AutoFillCurrentPageFromInstalledPlugins(page);
+            _saveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Isi ring ini otomatis dengan hingga 8 plugin Dalamud yang sedang aktif & memiliki UI.");
+
+        // Per-Ring Dedicated Hotkey Strip
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(WheelTheme.MutedText, "Ring Hotkey:");
+        ImGui.SameLine();
+        bool recThisRing = _hotkeys.IsRecording && _hotkeys.RecordingPageIndex == _editPageIndex;
+        ImGui.TextColored(page.HotkeyKeyCode > 0 ? _config.AccentColor : WheelTheme.MutedText,
+            HotkeyController.FormatPageHotkey(page));
+        ImGui.SameLine(0f, 10f);
+        if (recThisRing)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(_config.AccentColor.X, _config.AccentColor.Y, _config.AccentColor.Z, 0.42f));
+            if (ImGui.SmallButton("Press key / Mouse 3-5... (ESC cancel)"))
+                _hotkeys.CancelRecording();
+            ImGui.PopStyleColor();
+        }
+        else
+        {
+            if (ImGui.SmallButton("Bind Ring Key"))
+                _hotkeys.StartRecordingForPage(_editPageIndex);
+            if (page.HotkeyKeyCode > 0)
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton("Clear##clearRingHk"))
+                {
+                    page.HotkeyKeyCode = 0;
+                    page.HotkeyCtrl = false;
+                    page.HotkeyAlt = false;
+                    page.HotkeyShift = false;
+                    _saveConfig();
+                }
+            }
+        }
+
+        DrawRingNamePopups(page);
+
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        float availH = MathF.Max(260f, ImGui.GetContentRegionAvail().Y);
+
+        // Left Pane: Interactive Preview + Slot List
+        ImGui.BeginChild("##WheelLeftPane", new Vector2(286f, availH), true);
+        {
+            DrawInteractivePreview(page);
+            ImGui.Separator();
+            ImGui.Spacing();
+            DrawSlotList(page);
+        }
+        ImGui.EndChild();
+
+        ImGui.SameLine();
+
+        // Right Pane: Selected Slot Inspector
+        ImGui.BeginChild("##WheelRightPane", new Vector2(0f, availH), true);
+        {
+            if (page.Slots.Count == 0)
+            {
+                ImGui.TextColored(WheelTheme.MutedText, "Ring ini belum memiliki slot. Klik '+ Add' di sebelah kiri.");
+            }
+            else
+            {
+                ClampSelection();
+                DrawSlotInspector(page, page.Slots[_editSlotIndex]);
+            }
+        }
+        ImGui.EndChild();
+    }
+
+    private void DrawInteractivePreview(WheelPage page)
+    {
+        float previewHeight = 204f;
+        Vector2 origin = ImGui.GetCursorScreenPos();
+        Vector2 boxSize = new(ImGui.GetContentRegionAvail().X, previewHeight);
+        Vector2 center = origin + boxSize * 0.5f;
+
+        ImGui.InvisibleButton("##WheelPreviewCanvas", boxSize);
+        bool hoveredCanvas = ImGui.IsItemHovered();
+
+        var dl = ImGui.GetWindowDrawList();
+        dl.AddRectFilled(origin, origin + boxSize, WheelTheme.ToU32(0.045f, 0.052f, 0.072f, 0.72f), 6f);
+        dl.AddRect(origin, origin + boxSize, WheelTheme.ToU32(0.75f, 0.85f, 1.00f, 0.10f), 6f);
+
+        float previewOuter = MathF.Min(boxSize.X, boxSize.Y) * 0.41f;
+        float previewDeadzone = previewOuter * (_config.InnerRadius / MathF.Max(1f, _config.OuterRadius)) * 0.88f;
+
+        int highlightIdx = _editSlotIndex;
+        if (hoveredCanvas && page.Slots.Count > 0)
+        {
+            int hit = WheelOverlay.HitTestSlice(center, ImGui.GetMousePos(), previewDeadzone, page.Slots.Count);
+            if (hit >= 0)
+            {
+                highlightIdx = hit;
+                if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+                    _editSlotIndex = hit;
+            }
+        }
+
+        for (int i = 0; i < Math.Min(page.Slots.Count, _previewHoverAnims.Length); i++)
+            _previewHoverAnims[i] = i == highlightIdx ? 1f : 0f;
+
+        if (page.Slots.Count > 0)
+        {
+            WheelOverlay.DrawWheelVisual(
+                dl,
+                center,
+                _config,
+                page,
+                _editPageIndex,
+                highlightIdx,
+                _previewHoverAnims,
+                ease: 1f,
+                scaleFactor: 1f,
+                alphaFactor: 1f,
+                invoker: _invoker,
+                iconFont: _iconFont,
+                radiusOverride: previewOuter);
+        }
+        else
+        {
+            string empty = "Empty Ring";
+            Vector2 sz = ImGui.CalcTextSize(empty);
+            dl.AddText(center - sz * 0.5f, WheelTheme.ToU32(WheelTheme.MutedText), empty);
+        }
+
+        dl.AddText(origin + new Vector2(8f, 6f), WheelTheme.ToU32(0.65f, 0.72f, 0.84f, 0.65f), "Click slice to edit");
+    }
+
+    private void DrawSlotList(WheelPage page)
+    {
+        bool canAdd = page.Slots.Count < 12;
+        float w = ImGui.GetContentRegionAvail().X;
+        float btnW = (w - 12f) / 3f;
+
+        ImGui.BeginDisabled(!canAdd);
+        if (ImGui.Button("+ Add", new Vector2(btnW, 0f)))
+        {
+            page.Slots.Add(new WheelSlot
+            {
+                Label = $"Slot {page.Slots.Count + 1}",
+                ActionType = WheelActionType.PluginMainUi,
+                IconCode = 0xF12E,
+            });
+            _editSlotIndex = page.Slots.Count - 1;
+            _saveConfig();
+        }
+        ImGui.SameLine(0f, 6f);
+        if (ImGui.Button("Copy", new Vector2(btnW, 0f)) && page.Slots.Count > 0)
+        {
+            var clone = page.Slots[_editSlotIndex].Clone();
+            clone.Label += " (2)";
+            page.Slots.Insert(_editSlotIndex + 1, clone);
+            _editSlotIndex++;
+            _saveConfig();
+        }
+        ImGui.EndDisabled();
+
+        ImGui.SameLine(0f, 6f);
+        ImGui.BeginDisabled(page.Slots.Count <= 1);
+        if (ImGui.Button("Remove", new Vector2(-1f, 0f)))
+        {
+            page.Slots.RemoveAt(_editSlotIndex);
+            ClampSelection();
+            _saveConfig();
+        }
+        ImGui.EndDisabled();
+
+        ImGui.Spacing();
+
+        for (int i = 0; i < page.Slots.Count; i++)
+        {
+            var slot = page.Slots[i];
+            bool selected = i == _editSlotIndex;
+            bool avail = _invoker.IsSlotAvailable(slot, _config);
+
+            string statusPrefix = slot.ActionType switch
+            {
+                WheelActionType.SwitchPage  => "[Ring]",
+                WheelActionType.GameCommand => "[Game]",
+                WheelActionType.MultiAction => $"[Combo×{slot.ComboSteps.Count}]",
+                _ => avail ? "[ON]" : "[OFF]",
+            };
+
+            if (ImGui.Selectable($"{i + 1}. {slot.Label}  {statusPrefix}##slot_item_{i}", selected))
+                _editSlotIndex = i;
+        }
+    }
+
+    private void DrawSlotInspector(WheelPage page, WheelSlot slot)
+    {
+        ImGui.TextColored(_config.AccentColor, $"Slot {_editSlotIndex + 1} of {page.Slots.Count}");
+
+        float rightControlsW = 166f;
+        float rightX = ImGui.GetContentRegionAvail().X + ImGui.GetCursorPosX() - rightControlsW;
+        if (rightX > ImGui.GetCursorPosX() + 10f)
+            ImGui.SameLine(rightX);
+        else
+            ImGui.SameLine();
+
+        ImGui.BeginDisabled(_editSlotIndex <= 0);
+        if (ImGui.SmallButton("Up"))
+        {
+            (page.Slots[_editSlotIndex - 1], page.Slots[_editSlotIndex]) = (page.Slots[_editSlotIndex], page.Slots[_editSlotIndex - 1]);
+            _editSlotIndex--;
+            _saveConfig();
+        }
+        ImGui.EndDisabled();
+
+        ImGui.SameLine();
+        ImGui.BeginDisabled(_editSlotIndex >= page.Slots.Count - 1);
+        if (ImGui.SmallButton("Down"))
+        {
+            (page.Slots[_editSlotIndex + 1], page.Slots[_editSlotIndex]) = (page.Slots[_editSlotIndex], page.Slots[_editSlotIndex + 1]);
+            _editSlotIndex++;
+            _saveConfig();
+        }
+        ImGui.EndDisabled();
+
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Run Now"))
+            _invoker.Execute(slot, _config, idx => _editPageIndex = idx);
+
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        // Label
+        string label = slot.Label;
+        ImGui.SetNextItemWidth(-1f);
+        if (ImGui.InputText("Label##slotLabel", ref label, 48))
+        {
+            slot.Label = label;
+            _saveConfig();
+        }
+
+        // Action Type
+        int actionType = (int)slot.ActionType;
+        string[] actionNames =
+        [
+            "Open Dalamud Plugin (Main UI)",
+            "Open Dalamud Plugin (Config UI)",
+            "Run Dalamud Slash Command",
+            "Switch Wheel Ring / Page",
+            "Run Native FFXIV Command (/gpose, /visor, ...)",
+            "Multi-Action / Studio Combo (Multiple Steps)",
+        ];
+        ImGui.SetNextItemWidth(-1f);
+        if (ImGui.Combo("Action##slotAction", ref actionType, actionNames, actionNames.Length))
+        {
+            slot.ActionType = (WheelActionType)actionType;
+            if (slot.ActionType == WheelActionType.MultiAction && slot.ComboSteps.Count == 0)
+                slot.ComboSteps.Add(new WheelComboStep { ActionType = WheelActionType.PluginMainUi });
+            _saveConfig();
+        }
+
+        ImGui.Spacing();
+
+        // Target / Action-Specific Editor
+        if (slot.ActionType is WheelActionType.PluginMainUi or WheelActionType.PluginConfigUi)
+        {
+            string target = slot.Target;
+            float pickBtnW = 148f;
+            ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - pickBtnW - 8f);
+            if (ImGui.InputText("##pluginTarget", ref target, 128))
+            {
+                slot.Target = target;
+                _saveConfig();
+            }
+
+            ImGui.SameLine();
+            if (ImGui.Button("Pick Plugin...", new Vector2(pickBtnW, 0f)))
+            {
+                _pluginSearch = string.Empty;
+                _comboPickerStepIdx = -1;
+                _invoker.RefreshCache(force: true);
+                ImGui.OpenPopup("##InstalledPluginPicker");
+            }
+
+            DrawPluginStatusLine(slot);
+
+            string fallback = slot.FallbackCommand;
+            ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - pickBtnW - 8f);
+            if (ImGui.InputTextWithHint("##fallbackCmd", "Optional fallback command (e.g. /brio)", ref fallback, 128))
+            {
+                slot.FallbackCommand = fallback;
+                _saveConfig();
+            }
+            ImGui.SameLine();
+            if (ImGui.Button("Pick Command...", new Vector2(pickBtnW, 0f)))
+            {
+                _commandSearch = string.Empty;
+                _comboPickerStepIdx = -1;
+                _invoker.RefreshCommands();
+                ImGui.OpenPopup("##FallbackCommandPicker");
+            }
+        }
+        else if (slot.ActionType == WheelActionType.SlashCommand)
+        {
+            string target = slot.Target;
+            float pickBtnW = 148f;
+            ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - pickBtnW - 8f);
+            if (ImGui.InputTextWithHint("##cmdTarget", "/command [args]", ref target, 128))
+            {
+                slot.Target = target;
+                _saveConfig();
+            }
+
+            ImGui.SameLine();
+            if (ImGui.Button("Pick Command...", new Vector2(pickBtnW, 0f)))
+            {
+                _commandSearch = string.Empty;
+                _comboPickerStepIdx = -1;
+                _invoker.RefreshCommands();
+                ImGui.OpenPopup("##MainCommandPicker");
+            }
+
+            bool cmdOk = _invoker.IsSlotAvailable(slot, _config);
+            ImGui.TextColored(cmdOk ? WheelTheme.OnlineDot : WheelTheme.MutedText,
+                cmdOk ? "Command terdaftar dan siap dijalankan." : "Command belum terdeteksi di Dalamud saat ini.");
+        }
+        else if (slot.ActionType == WheelActionType.SwitchPage)
+        {
+            ImGui.SetNextItemWidth(-1f);
+            if (ImGui.BeginCombo("Target Ring##switchRing", string.IsNullOrWhiteSpace(slot.Target) ? "(Select Ring)" : slot.Target))
+            {
+                for (int i = 0; i < _config.Pages.Count; i++)
+                {
+                    string pName = _config.Pages[i].Name;
+                    bool sel = string.Equals(slot.Target, pName, StringComparison.OrdinalIgnoreCase);
+                    if (ImGui.Selectable($"{pName}##target_ring_{i}", sel))
+                    {
+                        slot.Target = pName;
+                        _saveConfig();
+                    }
+                }
+                ImGui.EndCombo();
+            }
+            ImGui.TextColored(WheelTheme.MutedText, "Tips: Hover selama ~0.3 detik saat Hold-to-Open untuk pindah ring otomatis!");
+        }
+        else if (slot.ActionType == WheelActionType.GameCommand)
+        {
+            string target = slot.Target;
+            ImGui.SetNextItemWidth(-1f);
+            if (ImGui.InputTextWithHint("##gameCmdTarget", "/gpose, /visor, /cpose, /sit, /hud, ...", ref target, 180))
+            {
+                slot.Target = target;
+                _saveConfig();
+            }
+
+            ImGui.TextColored(WheelTheme.MutedText, "Quick FFXIV Presets:");
+            for (int i = 0; i < GameCommandPresets.Length; i++)
+            {
+                var preset = GameCommandPresets[i];
+                if (i > 0 && i % 3 != 0)
+                    ImGui.SameLine();
+                if (ImGui.SmallButton($"{preset.Label} ({preset.Cmd})##gp_cmd_{i}"))
+                {
+                    slot.Label = preset.Label;
+                    slot.Target = preset.Cmd;
+                    slot.GameIconId = preset.GameIcon;
+                    slot.IconCode = preset.FaIcon;
+                    _saveConfig();
+                }
+            }
+        }
+        else if (slot.ActionType == WheelActionType.MultiAction)
+        {
+            DrawComboEditor(slot);
+        }
+
+        // Shared popups for Slot & Combo Steps
+        DrawInstalledPluginPickerPopup(slot);
+        DrawCommandPickerPopup(slot, isFallback: false);
+        DrawCommandPickerPopup(slot, isFallback: true);
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        // Icon Section (Native FFXIV Game Icon OR FontAwesome / Monogram)
+        DrawSlotIconSection(slot);
+
+        ImGui.Spacing();
+
+        // Custom Slice Accent Color
+        bool useCustomCol = slot.UseCustomColor;
+        if (ImGui.Checkbox("Custom Accent Color for This Slot", ref useCustomCol))
+        {
+            slot.UseCustomColor = useCustomCol;
+            _saveConfig();
+        }
+
+        if (slot.UseCustomColor)
+        {
+            Vector4 col = slot.CustomColor;
+            if (ImGui.ColorEdit4("Slot Accent##slotCol", ref col, ImGuiColorEditFlags.NoAlpha | ImGuiColorEditFlags.NoInputs))
+            {
+                slot.CustomColor = new Vector4(col.X, col.Y, col.Z, 1f);
+                _saveConfig();
+            }
+        }
+    }
+
+    private void DrawComboEditor(WheelSlot slot)
+    {
+        ImGui.TextColored(WheelTheme.MutedText, "Langkah-langkah yang dijalankan bersamaan (berurutan):");
+        if (ImGui.SmallButton("+ Add Step"))
+        {
+            slot.ComboSteps.Add(new WheelComboStep { ActionType = WheelActionType.PluginMainUi });
+            _saveConfig();
+        }
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Template: GPose Studio"))
+        {
+            slot.Label = "Start Studio";
+            slot.IconCode = 0xF0E7; // Bolt
+            slot.ComboSteps =
+            [
+                new WheelComboStep { ActionType = WheelActionType.PluginMainUi, Target = "LumiaStudio", FallbackCommand = "/lumia" },
+                new WheelComboStep { ActionType = WheelActionType.PluginMainUi, Target = "Scena",       FallbackCommand = "/scena" },
+                new WheelComboStep { ActionType = WheelActionType.PluginMainUi, Target = "Brio",        FallbackCommand = "/brio" },
+                new WheelComboStep { ActionType = WheelActionType.PluginMainUi, Target = "Glamourer",   FallbackCommand = "/glamourer" },
+            ];
+            _saveConfig();
+        }
+
+        ImGui.Spacing();
+
+        string[] stepTypes = ["Plugin UI", "Config UI", "Slash Cmd", "Game Cmd"];
+        int removeIdx = -1;
+
+        for (int i = 0; i < slot.ComboSteps.Count; i++)
+        {
+            var step = slot.ComboSteps[i];
+            ImGui.PushID(i);
+
+            int typeIdx = step.ActionType switch
+            {
+                WheelActionType.PluginConfigUi => 1,
+                WheelActionType.SlashCommand   => 2,
+                WheelActionType.GameCommand    => 3,
+                _ => 0,
+            };
+
+            ImGui.SetNextItemWidth(92f);
+            if (ImGui.Combo("##stType", ref typeIdx, stepTypes, stepTypes.Length))
+            {
+                step.ActionType = typeIdx switch
+                {
+                    1 => WheelActionType.PluginConfigUi,
+                    2 => WheelActionType.SlashCommand,
+                    3 => WheelActionType.GameCommand,
+                    _ => WheelActionType.PluginMainUi,
+                };
+                _saveConfig();
+            }
+
+            ImGui.SameLine(0f, 5f);
+            bool hasPicker = step.ActionType is WheelActionType.PluginMainUi or WheelActionType.PluginConfigUi or WheelActionType.SlashCommand;
+            float rightW = (hasPicker ? 52f : 0f) + 28f;
+            ImGui.SetNextItemWidth(MathF.Max(80f, ImGui.GetContentRegionAvail().X - rightW));
+            string t = step.Target;
+            string hint = step.ActionType == WheelActionType.GameCommand ? "/gpose" :
+                          step.ActionType == WheelActionType.SlashCommand ? "/cmd" : "Plugin InternalName";
+            if (ImGui.InputTextWithHint("##stTarget", hint, ref t, 128))
+            {
+                step.Target = t;
+                _saveConfig();
+            }
+
+            if (hasPicker)
+            {
+                ImGui.SameLine(0f, 4f);
+                if (ImGui.SmallButton("Pick"))
+                {
+                    _comboPickerStepIdx = i;
+                    if (step.ActionType == WheelActionType.SlashCommand)
+                    {
+                        _commandSearch = string.Empty;
+                        _invoker.RefreshCommands();
+                        ImGui.PopID();
+                        ImGui.OpenPopup("##MainCommandPicker");
+                        ImGui.PushID(i);
+                    }
+                    else
+                    {
+                        _pluginSearch = string.Empty;
+                        _invoker.RefreshCache(force: true);
+                        ImGui.PopID();
+                        ImGui.OpenPopup("##InstalledPluginPicker");
+                        ImGui.PushID(i);
+                    }
+                }
+            }
+
+            ImGui.SameLine(0f, 4f);
+            if (ImGui.SmallButton("X"))
+                removeIdx = i;
+
+            ImGui.PopID();
+        }
+
+        if (removeIdx >= 0 && removeIdx < slot.ComboSteps.Count)
+        {
+            slot.ComboSteps.RemoveAt(removeIdx);
+            _saveConfig();
+        }
+    }
+
+    private void DrawSlotIconSection(WheelSlot slot)
+    {
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("Icon:");
+        ImGui.SameLine();
+
+        if (slot.GameIconId > 0)
+        {
+            if (_invoker.TryGetGameIconWrap(slot.GameIconId, out var wrap) && wrap != null)
+            {
+                ImGui.Image(wrap.Handle, new Vector2(20f, 20f));
+                ImGui.SameLine();
+            }
+            ImGui.TextColored(_config.AccentColor, $"FFXIV Icon #{slot.GameIconId}");
+        }
+        else if (slot.IconCode > 0)
+        {
+            string currentIconName = CuratedIcons.FirstOrDefault(x => x.Code == slot.IconCode).Name ?? $"0x{slot.IconCode:X4}";
+            using (_iconFont.Push())
+                ImGui.TextColored(_config.AccentColor, WheelTheme.CodepointToUtf8(slot.IconCode));
+            ImGui.SameLine();
+            ImGui.TextColored(WheelTheme.MutedText, currentIconName);
+        }
+        else
+        {
+            ImGui.TextColored(WheelTheme.MutedText, $"Auto Monogram ({WheelTheme.BuildMonogram(slot.Label)})");
+        }
+
+        ImGui.SameLine();
+        if (ImGui.SmallButton("FontAwesome..."))
+            ImGui.OpenPopup("##IconPickerPopup");
+
+        ImGui.SameLine();
+        if (ImGui.SmallButton("FFXIV Game Icon..."))
+            ImGui.OpenPopup("##GameIconPickerPopup");
+
+        if (slot.GameIconId > 0)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Clear Game Icon"))
+            {
+                slot.GameIconId = 0;
+                _saveConfig();
+            }
+        }
+
+        DrawIconPickerPopup(slot);
+        DrawGameIconPickerPopup(slot);
+    }
+
+    private void DrawPluginStatusLine(WheelSlot slot)
+    {
+        if (string.IsNullOrWhiteSpace(slot.Target))
+        {
+            ImGui.TextColored(WheelTheme.MutedText, "Pilih plugin dari 'Pick Plugin...' atau ketik InternalName.");
+            return;
+        }
+
+        if (_invoker.TryGetPluginSnapshot(slot.Target, out var snap))
+        {
+            if (snap.IsLoaded)
+            {
+                string uiCaps = (snap.HasMainUi, snap.HasConfigUi) switch
+                {
+                    (true, true) => "Main UI & Config UI tersedia",
+                    (true, false) => "Main UI tersedia",
+                    (false, true) => "Hanya Config UI",
+                    _ => "Tanpa UI standar — isi Fallback Command atau mode Slash Command",
+                };
+                ImGui.TextColored(WheelTheme.OnlineDot, $"Loaded: {snap.Name}  ·  {uiCaps}");
+            }
+            else
+            {
+                ImGui.TextColored(WheelTheme.Warning, $"Terpasang tetapi tidak aktif (disabled): {snap.Name}");
+            }
+        }
+        else
+        {
+            ImGui.TextColored(WheelTheme.MutedText, $"Plugin \"{slot.Target}\" tidak ditemukan di daftar terpasang.");
+        }
+    }
+
+    private void DrawInstalledPluginPickerPopup(WheelSlot slot)
+    {
+        ImGui.SetNextWindowSize(new Vector2(440f, 360f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup("##InstalledPluginPicker"))
+            return;
+
+        ImGui.TextColored(_config.AccentColor, "Installed Dalamud Plugins");
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputTextWithHint("##pluginSearch", "Cari nama plugin...", ref _pluginSearch, 64);
+        ImGui.Separator();
+
+        ImGui.BeginChild("##pluginPickerList", new Vector2(0f, -32f), false);
+        var plugins = _invoker.GetInstalledPlugins();
+        foreach (var p in plugins)
+        {
+            if (!string.IsNullOrWhiteSpace(_pluginSearch) &&
+                !p.Name.Contains(_pluginSearch, StringComparison.OrdinalIgnoreCase) &&
+                !p.InternalName.Contains(_pluginSearch, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string badge = p.IsLoaded ? "[ON]" : "[OFF]";
+            string caps = p.HasMainUi ? "UI" : (p.HasConfigUi ? "Cfg" : "Cmd");
+            string row = $"{badge} {p.Name}  ({p.InternalName})  [{caps}]";
+
+            if (!p.IsLoaded)
+                ImGui.PushStyleColor(ImGuiCol.Text, WheelTheme.MutedText);
+
+            if (ImGui.Selectable($"{row}##pick_p_{p.InternalName}"))
+            {
+                if (_comboPickerStepIdx >= 0 && _comboPickerStepIdx < slot.ComboSteps.Count)
+                {
+                    var st = slot.ComboSteps[_comboPickerStepIdx];
+                    st.Target = p.InternalName;
+                    if (st.ActionType == WheelActionType.PluginMainUi && !p.HasMainUi && p.HasConfigUi)
+                        st.ActionType = WheelActionType.PluginConfigUi;
+                }
+                else
+                {
+                    slot.Target = p.InternalName;
+                    slot.Label = p.Name;
+                    if (slot.ActionType == WheelActionType.PluginMainUi && !p.HasMainUi && p.HasConfigUi)
+                        slot.ActionType = WheelActionType.PluginConfigUi;
+                }
+                _comboPickerStepIdx = -1;
+                _saveConfig();
+                ImGui.CloseCurrentPopup();
+            }
+
+            if (!p.IsLoaded)
+                ImGui.PopStyleColor();
+        }
+        ImGui.EndChild();
+
+        if (ImGui.Button("Close", new Vector2(-1f, 0f)))
+        {
+            _comboPickerStepIdx = -1;
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
+    }
+
+    private void DrawCommandPickerPopup(WheelSlot slot, bool isFallback)
+    {
+        string popupId = isFallback ? "##FallbackCommandPicker" : "##MainCommandPicker";
+        ImGui.SetNextWindowSize(new Vector2(460f, 360f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup(popupId))
+            return;
+
+        ImGui.TextColored(_config.AccentColor, "Registered Dalamud Commands");
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputTextWithHint("##cmdSearch", "Cari /command atau deskripsi...", ref _commandSearch, 64);
+        ImGui.Separator();
+
+        ImGui.BeginChild("##cmdPickerList", new Vector2(0f, -32f), false);
+        var commands = _invoker.GetRegisteredCommands();
+        foreach (var c in commands)
+        {
+            if (!string.IsNullOrWhiteSpace(_commandSearch) &&
+                !c.Command.Contains(_commandSearch, StringComparison.OrdinalIgnoreCase) &&
+                !c.HelpMessage.Contains(_commandSearch, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string label = string.IsNullOrWhiteSpace(c.HelpMessage)
+                ? c.Command
+                : $"{c.Command}  —  {c.HelpMessage}";
+
+            if (ImGui.Selectable($"{label}##pick_cmd_{c.Command}"))
+            {
+                if (!isFallback && _comboPickerStepIdx >= 0 && _comboPickerStepIdx < slot.ComboSteps.Count)
+                {
+                    slot.ComboSteps[_comboPickerStepIdx].Target = c.Command;
+                }
+                else if (isFallback)
+                {
+                    slot.FallbackCommand = c.Command;
+                }
+                else
+                {
+                    slot.Target = c.Command;
+                    if (string.IsNullOrWhiteSpace(slot.Label) || slot.Label.StartsWith("Slot "))
+                    {
+                        string clean = c.Command.TrimStart('/');
+                        slot.Label = clean.Length > 0 ? char.ToUpperInvariant(clean[0]) + clean[1..] : c.Command;
+                    }
+                }
+                _comboPickerStepIdx = -1;
+                _saveConfig();
+                ImGui.CloseCurrentPopup();
+            }
+        }
+        ImGui.EndChild();
+
+        if (ImGui.Button("Close", new Vector2(-1f, 0f)))
+        {
+            _comboPickerStepIdx = -1;
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
+    }
+
+    private void DrawIconPickerPopup(WheelSlot slot)
+    {
+        ImGui.SetNextWindowSize(new Vector2(370f, 290f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup("##IconPickerPopup"))
+            return;
+
+        ImGui.TextColored(_config.AccentColor, "Choose FontAwesome Icon");
+        ImGui.Separator();
+
+        int cols = 6;
+        for (int i = 0; i < CuratedIcons.Length; i++)
+        {
+            var (code, name) = CuratedIcons[i];
+            if (i % cols != 0)
+                ImGui.SameLine();
+
+            bool active = slot.GameIconId == 0 && slot.IconCode == code;
+            if (active)
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(_config.AccentColor.X, _config.AccentColor.Y, _config.AccentColor.Z, 0.40f));
+
+            bool clicked;
+            if (code == 0)
+            {
+                clicked = ImGui.Button("Aa##icon_mono", new Vector2(48f, 36f));
+            }
+            else
+            {
+                using (_iconFont.Push())
+                    clicked = ImGui.Button($"{WheelTheme.CodepointToUtf8(code)}##icon_{code}", new Vector2(48f, 36f));
+            }
+
+            if (active)
+                ImGui.PopStyleColor();
+
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(name);
+
+            if (clicked)
+            {
+                slot.GameIconId = 0;
+                slot.IconCode = code;
+                _saveConfig();
+                ImGui.CloseCurrentPopup();
+            }
+        }
+
+        ImGui.EndPopup();
+    }
+
+    private void DrawGameIconPickerPopup(WheelSlot slot)
+    {
+        ImGui.SetNextWindowSize(new Vector2(380f, 330f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup("##GameIconPickerPopup"))
+            return;
+
+        ImGui.TextColored(_config.AccentColor, "Native FFXIV Game Icons");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        int customId = (int)slot.GameIconId;
+        ImGui.SetNextItemWidth(140f);
+        if (ImGui.InputInt("Custom Icon ID##customGameIcon", ref customId, 1, 100))
+        {
+            slot.GameIconId = (uint)Math.Clamp(customId, 0, 999999);
+            _saveConfig();
+        }
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Use None"))
+        {
+            slot.GameIconId = 0;
+            _saveConfig();
+            ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+            return;
+        }
+
+        ImGui.Spacing();
+        ImGui.TextColored(WheelTheme.MutedText, "Popular FFXIV Icons:");
+
+        int cols = 5;
+        for (int i = 0; i < CuratedGameIcons.Length; i++)
+        {
+            var (id, name) = CuratedGameIcons[i];
+            if (i % cols != 0)
+                ImGui.SameLine();
+
+            bool active = slot.GameIconId == id;
+            if (active)
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(_config.AccentColor.X, _config.AccentColor.Y, _config.AccentColor.Z, 0.45f));
+
+            bool clicked;
+            if (_invoker.TryGetGameIconWrap(id, out var wrap) && wrap != null)
+            {
+                ImGui.PushID((int)id);
+                clicked = ImGui.ImageButton(wrap.Handle, new Vector2(44f, 44f));
+                ImGui.PopID();
+            }
+            else
+            {
+                clicked = ImGui.Button($"{id}##gicon_txt_{id}", new Vector2(52f, 52f));
+            }
+
+            if (active)
+                ImGui.PopStyleColor();
+
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"{name} (#{id})");
+
+            if (clicked)
+            {
+                slot.GameIconId = id;
+                _saveConfig();
+                ImGui.CloseCurrentPopup();
+            }
+        }
+
+        ImGui.EndPopup();
+    }
+
+    private void DrawRingNamePopups(WheelPage page)
+    {
+        if (ImGui.BeginPopup("##NewRingPopup"))
+        {
+            ImGui.TextUnformatted("Nama Ring Baru:");
+            ImGui.SetNextItemWidth(220f);
+            bool enter = ImGui.InputText("##newRingName", ref _newPageName, 40, ImGuiInputTextFlags.EnterReturnsTrue);
+            if (ImGui.Button("Create") || enter)
+            {
+                string name = string.IsNullOrWhiteSpace(_newPageName) ? $"Ring {_config.Pages.Count + 1}" : _newPageName.Trim();
+                _config.Pages.Add(new WheelPage
+                {
+                    Name = name,
+                    Slots =
+                    [
+                        new WheelSlot { Label = "Plugins", ActionType = WheelActionType.SlashCommand, Target = "/xlplugins", IconCode = 0xF12E },
+                        new WheelSlot { Label = "Back", ActionType = WheelActionType.SwitchPage, Target = _config.Pages[0].Name, IconCode = 0xF015 },
+                    ],
+                });
+                _editPageIndex = _config.Pages.Count - 1;
+                _editSlotIndex = 0;
+                _saveConfig();
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel"))
+                ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+        }
+
+        if (ImGui.BeginPopup("##RenameRingPopup"))
+        {
+            ImGui.TextUnformatted("Ganti Nama Ring:");
+            ImGui.SetNextItemWidth(220f);
+            bool enter = ImGui.InputText("##renameRingInput", ref _newPageName, 40, ImGuiInputTextFlags.EnterReturnsTrue);
+            if (ImGui.Button("Save") || enter)
+            {
+                string trimmed = _newPageName.Trim();
+                if (!string.IsNullOrEmpty(trimmed))
+                {
+                    string oldName = page.Name;
+                    page.Name = trimmed;
+                    foreach (var p in _config.Pages)
+                    {
+                        foreach (var s in p.Slots)
+                        {
+                            if (s.ActionType == WheelActionType.SwitchPage &&
+                                string.Equals(s.Target, oldName, StringComparison.OrdinalIgnoreCase))
+                                s.Target = trimmed;
+                        }
+                    }
+                    _saveConfig();
+                }
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel"))
+                ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+        }
+    }
+
+    private void DrawHotkeyAndBehaviorTab()
+    {
+        ImGui.TextColored(_config.AccentColor, "Global Trigger Hotkey");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("Current Hotkey:");
+        ImGui.SameLine();
+        ImGui.TextColored(_config.AccentColor, HotkeyController.FormatHotkey(_config));
+
+        ImGui.SameLine(0f, 18f);
+        bool recGlobal = _hotkeys.IsRecording && _hotkeys.RecordingPageIndex < 0;
+        if (recGlobal)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(_config.AccentColor.X, _config.AccentColor.Y, _config.AccentColor.Z, 0.42f));
+            if (ImGui.Button("Press any key or Mouse 3/4/5... (ESC to cancel)"))
+                _hotkeys.CancelRecording();
+            ImGui.PopStyleColor();
+        }
+        else
+        {
+            if (ImGui.Button("Record Global Hotkey"))
+                _hotkeys.StartRecordingGlobal();
+        }
+
+        ImGui.Spacing();
+        ImGui.TextColored(WheelTheme.MutedText, "Quick Presets:");
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Alt + Q")) { SetHotkey(0x51, false, true, false); }
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Middle Mouse")) { SetHotkey(HotkeyController.VkMButton, false, false, false); }
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Mouse 4")) { SetHotkey(HotkeyController.VkXButton1, false, false, false); }
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Mouse 5")) { SetHotkey(HotkeyController.VkXButton2, false, false, false); }
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Ctrl + Space")) { SetHotkey(0x20, true, false, false); }
+
+        if (HotkeyController.IsBareAlphanumericWarning(_config.TriggerKeyCode, _config.RequireCtrl, _config.RequireAlt, _config.RequireShift) &&
+            !_config.BlockWhenGameChatActive)
+        {
+            ImGui.TextColored(WheelTheme.Warning,
+                "Tips: Aktifkan 'Block hotkey while typing in FFXIV chat' di bawah agar tombol huruf tidak terpicu saat chat.");
+        }
+
+        ImGui.Spacing();
+        ImGui.TextColored(_config.AccentColor, "Per-Ring Dedicated Hotkeys (Optional)");
+        ImGui.Separator();
+        for (int i = 0; i < _config.Pages.Count; i++)
+        {
+            var p = _config.Pages[i];
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted($"{p.Name}:");
+            ImGui.SameLine(155f);
+            ImGui.TextColored(p.HotkeyKeyCode > 0 ? _config.AccentColor : WheelTheme.MutedText,
+                HotkeyController.FormatPageHotkey(p));
+            ImGui.SameLine(310f);
+
+            bool recThis = _hotkeys.IsRecording && _hotkeys.RecordingPageIndex == i;
+            if (recThis)
+            {
+                if (ImGui.SmallButton($"Listening... (ESC)##rec_p_{i}"))
+                    _hotkeys.CancelRecording();
+            }
+            else
+            {
+                if (ImGui.SmallButton($"Record##rec_p_{i}"))
+                    _hotkeys.StartRecordingForPage(i);
+                if (p.HotkeyKeyCode > 0)
+                {
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton($"Clear##clr_p_{i}"))
+                    {
+                        p.HotkeyKeyCode = 0;
+                        p.HotkeyCtrl = false;
+                        p.HotkeyAlt = false;
+                        p.HotkeyShift = false;
+                        _saveConfig();
+                    }
+                }
+            }
+        }
+
+        ImGui.Spacing();
+        ImGui.TextColored(_config.AccentColor, "Interaction, Navigation & Audio");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        int mode = (int)_config.ActivationMode;
+        string[] modes =
+        [
+            "Hold to Open & Release to Select (Recommended)",
+            "Toggle (Press Hotkey to Open, Click Slice to Run)",
+        ];
+        ImGui.SetNextItemWidth(380f);
+        if (ImGui.Combo("Activation Mode", ref mode, modes, modes.Length))
+        {
+            _config.ActivationMode = (WheelActivationMode)mode;
+            _saveConfig();
+        }
+
+        int origin = (int)_config.SpawnOrigin;
+        string[] origins = ["At Mouse Cursor", "Screen Center"];
+        ImGui.SetNextItemWidth(380f);
+        if (ImGui.Combo("Spawn Position", ref origin, origins, origins.Length))
+        {
+            _config.SpawnOrigin = (WheelSpawnOrigin)origin;
+            _saveConfig();
+        }
+
+        ImGui.Spacing();
+
+        bool hoverSwitch = _config.HoverAutoSwitchEnabled;
+        if (ImGui.Checkbox("Auto-switch sub-ring when hovering a 'Switch Ring' slot", ref hoverSwitch))
+        {
+            _config.HoverAutoSwitchEnabled = hoverSwitch;
+            _saveConfig();
+        }
+        if (_config.HoverAutoSwitchEnabled)
+        {
+            ImGui.SameLine();
+            int delay = _config.HoverAutoSwitchDelayMs;
+            ImGui.SetNextItemWidth(130f);
+            if (ImGui.SliderInt("Delay##hoverDelay", ref delay, 120, 800, "%d ms"))
+            {
+                _config.HoverAutoSwitchDelayMs = delay;
+                _saveConfig();
+            }
+        }
+
+        bool blockChat = _config.BlockWhenGameChatActive;
+        if (ImGui.Checkbox("Block hotkeys while typing in FFXIV Chat Box", ref blockChat))
+        {
+            _config.BlockWhenGameChatActive = blockChat;
+            _saveConfig();
+        }
+
+        bool uiSounds = _config.EnableUiSounds;
+        if (ImGui.Checkbox("Play subtle FFXIV UI sound effects on hover & select", ref uiSounds))
+        {
+            _config.EnableUiSounds = uiSounds;
+            _saveConfig();
+        }
+
+        bool allowScroll = _config.AllowScrollPageSwitch;
+        if (ImGui.Checkbox("Switch rings with Mouse Scroll Wheel while open", ref allowScroll))
+        {
+            _config.AllowScrollPageSwitch = allowScroll;
+            _saveConfig();
+        }
+
+        bool rightClickCancel = _config.CloseOnRightClick;
+        if (ImGui.Checkbox("Close / Cancel wheel on Right-Click", ref rightClickCancel))
+        {
+            _config.CloseOnRightClick = rightClickCancel;
+            _saveConfig();
+        }
+
+        bool rememberPage = _config.RememberLastPage;
+        if (ImGui.Checkbox("Remember last active ring", ref rememberPage))
+        {
+            _config.RememberLastPage = rememberPage;
+            _saveConfig();
+        }
+
+        bool disableCutscene = _config.DisableInCutscene;
+        if (ImGui.Checkbox("Disable hotkey during story cutscenes (GPose always allowed)", ref disableCutscene))
+        {
+            _config.DisableInCutscene = disableCutscene;
+            _saveConfig();
+        }
+
+        bool autoGpose = _config.AutoSwitchGposePage;
+        if (ImGui.Checkbox("Auto-select dedicated ring inside GPose", ref autoGpose))
+        {
+            _config.AutoSwitchGposePage = autoGpose;
+            _saveConfig();
+        }
+
+        if (_config.AutoSwitchGposePage && _config.Pages.Count > 0)
+        {
+            int gposeIdx = Math.Clamp(_config.GposePageIndex, 0, _config.Pages.Count - 1);
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(180f);
+            if (ImGui.BeginCombo("##GposeRingCombo", _config.Pages[gposeIdx].Name))
+            {
+                for (int i = 0; i < _config.Pages.Count; i++)
+                {
+                    if (ImGui.Selectable($"{_config.Pages[i].Name}##gp_{i}", i == gposeIdx))
+                    {
+                        _config.GposePageIndex = i;
+                        _saveConfig();
+                    }
+                }
+                ImGui.EndCombo();
+            }
+        }
+    }
+
+    private void DrawAppearanceTab()
+    {
+        ImGui.TextColored(_config.AccentColor, "Layout Presets");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        if (ImGui.Button("Standard Dark Glass"))
+        {
+            _config.ApplyStylePreset(miniCompact: false);
+            _saveConfig();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Mini Compact Ring (Icon-Only)"))
+        {
+            _config.ApplyStylePreset(miniCompact: true);
+            _saveConfig();
+        }
+
+        ImGui.Spacing();
+        ImGui.TextColored(_config.AccentColor, "Minimalist Dark Glass Style");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        Vector4 accent = _config.AccentColor;
+        if (ImGui.ColorEdit4("Accent Color", ref accent, ImGuiColorEditFlags.NoAlpha | ImGuiColorEditFlags.NoInputs))
+        {
+            _config.AccentColor = new Vector4(accent.X, accent.Y, accent.Z, 1f);
+            _saveConfig();
+        }
+
+        ImGui.SameLine(0f, 14f);
+        foreach (var (name, presetCol) in WheelTheme.AccentPresets)
+        {
+            if (ImGui.ColorButton($"##preset_{name}", presetCol, ImGuiColorEditFlags.NoAlpha, new Vector2(20f, 20f)))
+            {
+                _config.AccentColor = presetCol;
+                _saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(name);
+            ImGui.SameLine(0f, 5f);
+        }
+        ImGui.NewLine();
+
+        ImGui.Spacing();
+
+        float outer = _config.OuterRadius;
+        ImGui.SetNextItemWidth(280f);
+        if (ImGui.SliderFloat("Outer Radius", ref outer, 76f, 280f, "%.0f px"))
+        {
+            _config.OuterRadius = outer;
+            _config.InnerRadius = MathF.Min(_config.InnerRadius, outer - 28f);
+            _saveConfig();
+        }
+
+        float inner = _config.InnerRadius;
+        ImGui.SetNextItemWidth(280f);
+        if (ImGui.SliderFloat("Center Deadzone Radius", ref inner, 24f, MathF.Max(34f, _config.OuterRadius - 28f), "%.0f px"))
+        {
+            _config.InnerRadius = inner;
+            _saveConfig();
+        }
+
+        float gap = _config.SliceGapDeg;
+        ImGui.SetNextItemWidth(280f);
+        if (ImGui.SliderFloat("Slice Gap", ref gap, 0f, 6f, "%.1f deg"))
+        {
+            _config.SliceGapDeg = gap;
+            _saveConfig();
+        }
+
+        float opacity = _config.BackgroundOpacity;
+        ImGui.SetNextItemWidth(280f);
+        if (ImGui.SliderFloat("Glass Opacity", ref opacity, 0.40f, 0.96f, "%.2f"))
+        {
+            _config.BackgroundOpacity = opacity;
+            _saveConfig();
+        }
+
+        float iconScale = _config.IconScale;
+        ImGui.SetNextItemWidth(280f);
+        if (ImGui.SliderFloat("Icon Scale", ref iconScale, 0.65f, 1.75f, "%.2fx"))
+        {
+            _config.IconScale = iconScale;
+            _saveConfig();
+        }
+
+        float labelScale = _config.LabelScale;
+        ImGui.SetNextItemWidth(280f);
+        if (ImGui.SliderFloat("Label Scale", ref labelScale, 0.65f, 1.60f, "%.2fx"))
+        {
+            _config.LabelScale = labelScale;
+            _saveConfig();
+        }
+
+        float animSpeed = _config.AnimationSpeed;
+        ImGui.SetNextItemWidth(280f);
+        if (ImGui.SliderFloat("Animation Speed (0 = Instant)", ref animSpeed, 0f, 30f, "%.0f"))
+        {
+            _config.AnimationSpeed = animSpeed;
+            _saveConfig();
+        }
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        bool showIcons = _config.ShowIcons;
+        if (ImGui.Checkbox("Show Slice Icons", ref showIcons)) { _config.ShowIcons = showIcons; _saveConfig(); }
+
+        bool showLabels = _config.ShowLabels;
+        if (ImGui.Checkbox("Show Slice Labels", ref showLabels)) { _config.ShowLabels = showLabels; _saveConfig(); }
+
+        bool showDots = _config.ShowStatusDot;
+        if (ImGui.Checkbox("Show Status Indicator Dots", ref showDots)) { _config.ShowStatusDot = showDots; _saveConfig(); }
+
+        bool showCenter = _config.ShowCenterInfo;
+        if (ImGui.Checkbox("Show Center Hub Info & Page Dots", ref showCenter)) { _config.ShowCenterInfo = showCenter; _saveConfig(); }
+
+        bool showGuide = _config.ShowFlickGuide;
+        if (ImGui.Checkbox("Show Subtle Flick Direction Guide", ref showGuide)) { _config.ShowFlickGuide = showGuide; _saveConfig(); }
+    }
+
+    private void DrawImportExportTab()
+    {
+        ImGui.TextColored(_config.AccentColor, "Export Current Configuration");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        ImGui.TextWrapped("Salin seluruh susunan ring, slot, ikon, warna, dan pengaturan QuickWheel ke clipboard sebagai satu kode ringkas untuk backup atau berbagi profil.");
+        ImGui.Spacing();
+
+        if (ImGui.Button("Copy Export Code to Clipboard", new Vector2(240f, 0f)))
+        {
+            try
+            {
+                string code = WheelConfig.ExportToCode(_config);
+                ImGui.SetClipboardText(code);
+                _importExportStatus = $"Berhasil menyalin kode export ke clipboard ({code.Length} karakter).";
+                _importExportError = false;
+            }
+            catch (Exception ex)
+            {
+                _importExportStatus = $"Gagal export: {ex.Message}";
+                _importExportError = true;
+            }
+        }
+
+        ImGui.Spacing();
+        ImGui.Spacing();
+        ImGui.TextColored(_config.AccentColor, "Import Configuration");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        ImGui.TextWrapped("Tempel kode export (QW1:...) atau JSON konfigurasi QuickWheel di bawah ini, lalu klik 'Import & Apply'.");
+        ImGui.Spacing();
+
+        if (ImGui.Button("Paste from Clipboard"))
+        {
+            _importBuffer = ImGui.GetClipboardText() ?? string.Empty;
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Import & Apply"))
+        {
+            if (WheelConfig.TryImportFromCode(_importBuffer, out var parsed, out string err) && parsed != null)
+            {
+                _config.CopyFrom(parsed);
+                _editPageIndex = 0;
+                _editSlotIndex = 0;
+                _saveConfig();
+                _importExportStatus = $"Berhasil mengimpor {_config.Pages.Count} ring!";
+                _importExportError = false;
+            }
+            else
+            {
+                _importExportStatus = err;
+                _importExportError = true;
+            }
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Clear Box"))
+            _importBuffer = string.Empty;
+
+        ImGui.Spacing();
+        ImGui.InputTextMultiline("##importCodeBox", ref _importBuffer, 65536, new Vector2(-1f, 160f));
+
+        if (!string.IsNullOrEmpty(_importExportStatus))
+        {
+            ImGui.Spacing();
+            ImGui.TextColored(_importExportError ? WheelTheme.Danger : WheelTheme.OnlineDot, _importExportStatus);
+        }
+    }
+
+    private void AutoFillCurrentPageFromInstalledPlugins(WheelPage page)
+    {
+        _invoker.RefreshCache(force: true);
+        var candidates = _invoker.GetInstalledPlugins()
+            .Where(p => p.IsLoaded && (p.HasMainUi || p.HasConfigUi) &&
+                        !string.Equals(p.InternalName, "QuickWheel", StringComparison.OrdinalIgnoreCase))
+            .Take(8)
+            .ToList();
+
+        if (candidates.Count == 0)
+            return;
+
+        page.Slots.Clear();
+        foreach (var p in candidates)
+        {
+            page.Slots.Add(new WheelSlot
+            {
+                Label = p.Name,
+                ActionType = p.HasMainUi ? WheelActionType.PluginMainUi : WheelActionType.PluginConfigUi,
+                Target = p.InternalName,
+                IconCode = GuessIconForPlugin(p.InternalName),
+            });
+        }
+
+        _editSlotIndex = 0;
+    }
+
+    private static int GuessIconForPlugin(string internalName)
+    {
+        string n = internalName.ToLowerInvariant();
+        if (n.Contains("lumia") || n.Contains("light") || n.Contains("helesthetic")) return 0xF0EB;
+        if (n.Contains("scena") || n.Contains("ktisis") || n.Contains("stage")) return 0xF1B2;
+        if (n.Contains("brio") || n.Contains("gpose") || n.Contains("cam")) return 0xF030;
+        if (n.Contains("penumbra") || n.Contains("color")) return 0xF53F;
+        if (n.Contains("glamour") || n.Contains("mare") || n.Contains("customize")) return 0xF553;
+        if (n.Contains("simple") || n.Contains("tweak") || n.Contains("config")) return 0xF1DE;
+        return 0;
+    }
+
+    private void SetHotkey(int vk, bool ctrl, bool alt, bool shift)
+    {
+        _config.TriggerKeyCode = vk;
+        _config.RequireCtrl = ctrl;
+        _config.RequireAlt = alt;
+        _config.RequireShift = shift;
+        _hotkeys.CancelRecording();
+        _saveConfig();
+    }
+
+    private void ClampSelection()
+    {
+        if (_config.Pages.Count == 0)
+        {
+            _editPageIndex = 0;
+            _editSlotIndex = 0;
+            return;
+        }
+
+        _editPageIndex = Math.Clamp(_editPageIndex, 0, _config.Pages.Count - 1);
+        int slotCount = _config.Pages[_editPageIndex].Slots.Count;
+        _editSlotIndex = slotCount == 0 ? 0 : Math.Clamp(_editSlotIndex, 0, slotCount - 1);
+    }
+}
