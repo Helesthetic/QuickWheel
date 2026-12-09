@@ -173,9 +173,20 @@ public sealed class WheelPage
     public bool IsFriendAtlas { get; set; }
 
     /// <summary>
+    /// When true, this ring dynamically renders a 2-ring Job / Gearset Atlas:
+    /// Inner Ring = Roles (Tank, Healer, Melee, Ranged, Caster, Crafter, Gatherer),
+    /// Outer Ring = Player's saved Gearsets with native FFXIV Job Icons and Item Level.
+    /// </summary>
+    public bool IsGearsetAtlas { get; set; }
+
+    /// <summary>
     /// For Teleport Atlas rings: place newest unlocked expansion regions on Atlas Page 1.
     /// </summary>
     public bool AtlasNewestFirst { get; set; } = true;
+
+    // Optional per-ring custom accent color
+    public bool UseCustomAccent { get; set; }
+    public Vector4 CustomAccentColor { get; set; } = new(0.95f, 0.74f, 0.30f, 1.00f);
 
     // Optional dedicated per-ring trigger hotkey (0 = none)
     public int HotkeyKeyCode { get; set; }
@@ -183,6 +194,11 @@ public sealed class WheelPage
     public bool HotkeyAlt { get; set; }
     public bool HotkeyShift { get; set; }
     public bool DisableInGpose { get; set; }
+
+    [JsonIgnore]
+    public bool IsAnyAtlas => IsTeleportAtlas || IsFriendAtlas || IsGearsetAtlas;
+
+    public Vector4 GetEffectiveAccent(Vector4 globalAccent) => UseCustomAccent ? CustomAccentColor : globalAccent;
 }
 
 [Serializable]

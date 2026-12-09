@@ -8,6 +8,7 @@ using FFXIVClientStructs.FFXIV.Client.System.String;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
+using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using Lumina.Excel.Sheets;
 
 namespace QuickWheel.Core;
@@ -41,6 +42,31 @@ public readonly record struct AetheryteSnapshot(
     public string CostText => GilCost == 0 ? "Free" : $"{GilCost} Gil";
 }
 
+public readonly record struct GearsetSnapshot(
+    byte Id,
+    string Name,
+    uint ClassJobId,
+    string JobAbbrev,
+    string RoleKey,
+    uint JobIconId,
+    short ItemLevel,
+    bool IsCurrent);
+
+public enum CollectibleKind
+{
+    Emote = 0,
+    Mount = 1,
+    Minion = 2,
+    Fashion = 3,
+}
+
+public readonly record struct CollectibleSnapshot(
+    uint RowId,
+    string Name,
+    string Command,
+    uint IconId,
+    bool IsUnlocked);
+
 public sealed class TeleportRegionGroup
 {
     public string Name { get; init; } = string.Empty;
@@ -49,14 +75,16 @@ public sealed class TeleportRegionGroup
     public uint ExVersionId { get; init; }
     public bool IsHomeAndFavs { get; init; }
     public bool IsFriendEstateDetail { get; init; }
+    public bool IsGearsetRole { get; init; }
     public bool IsMuted { get; init; }
     public string MutedReason { get; init; } = string.Empty;
     public AtlasFriendEntry? FriendOwner { get; init; }
     public List<AetheryteSnapshot> Aetherytes { get; init; } = [];
+    public List<GearsetSnapshot> Gearsets { get; init; } = [];
 
     public int ItemCount => IsFriendEstateDetail
         ? (FriendOwner != null && FriendOwner.CachedEstates.Count > 0 ? FriendOwner.CachedEstates.Count : 1)
-        : Aetherytes.Count;
+        : (IsGearsetRole ? Gearsets.Count : Aetherytes.Count);
 }
 
 public readonly record struct FriendSnapshot(
@@ -96,7 +124,9 @@ public sealed class GameBridge
     private readonly List<AetheryteSnapshot> _sortedAetherytes = [];
     private readonly List<TeleportRegionGroup> _regionsOldestFirst = [];
     private readonly List<TeleportRegionGroup> _regionsNewestFirst = [];
+    private readonly List<TeleportRegionGroup> _gearsetRoleGroups = [];
     private readonly List<FriendSnapshot> _sortedFriends = [];
+    private readonly Dictionary<CollectibleKind, List<CollectibleSnapshot>> _collectibleRawCache = [];
     private DateTime _lastAetheryteRefreshUtc = DateTime.MinValue;
 
     public GameBridge(
@@ -922,6 +952,323 @@ public sealed class GameBridge
     private static unsafe void PlayUiSoundUnsafe(uint soundId)
     {
         UIGlobals.PlaySoundEffect(soundId);
+    }
+
+    /// <summary>
+    /// Reads the player's saved FFXIV Gearsets from RaptureGearsetModule and groups them by Role
+    /// (Tank, Healer, Melee, Phys Ranged, Magic Ranged, Crafter, Gatherer).
+    /// </summary>
+    public IReadOnlyList<TeleportRegionGroup> GetGearsetRoleGroups()
+    {
+        _gearsetRoleGroups.Clear();
+        if (!_clientState.IsLoggedIn)
+            return _gearsetRoleGroups;
+
+        var rawGearsets = new List<GearsetSnapshot>(24);
+        try
+        {
+            PopulateGearsetsUnsafe(rawGearsets);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "QuickWheel: Failed to read RaptureGearsetModule.");
+            return _gearsetRoleGroups;
+        }
+
+        if (rawGearsets.Count == 0)
+            return _gearsetRoleGroups;
+
+        (string Key, string Label, uint RoleIcon, int FaFallback)[] roleDefs =
+        [
+            ("Tank",    "Tank",       62581u, 0xF132),
+            ("Healer",  "Healer",     62582u, 0xF0FE),
+            ("Melee",   "Melee DPS",  62584u, 0xF0E7),
+            ("Ranged",  "Phys Ranged",62586u, 0xF05B),
+            ("Caster",  "Caster DPS", 62587u, 0xF0D0),
+            ("Crafter", "Crafter",    62588u, 0xF0AD),
+            ("Gatherer","Gatherer",   62589u, 0xF06C),
+        ];
+
+        foreach (var (key, label, roleIcon, faFallback) in roleDefs)
+        {
+            var list = rawGearsets
+                .Where(g => g.RoleKey == key)
+                .OrderByDescending(g => g.ItemLevel)
+                .ThenBy(g => g.Id)
+                .ToList();
+
+            if (list.Count == 0)
+                continue;
+
+            _gearsetRoleGroups.Add(new TeleportRegionGroup
+            {
+                Name = label,
+                IconId = roleIcon,
+                FontAwesomeIcon = faFallback,
+                IsGearsetRole = true,
+                Gearsets = list,
+            });
+        }
+
+        return _gearsetRoleGroups;
+    }
+
+    private unsafe void PopulateGearsetsUnsafe(List<GearsetSnapshot> output)
+    {
+        var module = RaptureGearsetModule.Instance();
+        if (module == null)
+            return;
+
+        var jobSheet = _dataManager.GetExcelSheet<ClassJob>();
+        int currentIdx = module->CurrentGearsetIndex;
+
+        for (int i = 0; i < 100; i++)
+        {
+            if (!module->IsValidGearset(i))
+                continue;
+
+            var gs = module->GetGearset(i);
+            if (gs == null || gs->ClassJob == 0)
+                continue;
+
+            uint jobId = gs->ClassJob;
+            string abbrev = $"J{jobId}";
+            string roleKey = ClassifyJobRole(jobId, jobSheet, out abbrev);
+            string name = gs->NameString;
+            if (string.IsNullOrWhiteSpace(name))
+                name = abbrev;
+
+            uint jobIcon = 62100u + jobId;
+            output.Add(new GearsetSnapshot(
+                gs->Id,
+                name.Trim(),
+                jobId,
+                abbrev,
+                roleKey,
+                jobIcon,
+                gs->ItemLevel,
+                i == currentIdx));
+        }
+    }
+
+    private static string ClassifyJobRole(uint jobId, Lumina.Excel.ExcelSheet<ClassJob>? jobSheet, out string abbrev)
+    {
+        abbrev = $"J{jobId}";
+        byte role = 0;
+        if (jobSheet != null && jobSheet.TryGetRow(jobId, out var row))
+        {
+            string a = row.Abbreviation.ExtractText();
+            if (!string.IsNullOrWhiteSpace(a))
+                abbrev = a;
+            role = row.Role;
+        }
+
+        // Crafters (CRP..CUL: 8..15) and Gatherers (MIN..FSH: 16..18)
+        if (jobId is >= 8 and <= 15) return "Crafter";
+        if (jobId is >= 16 and <= 18) return "Gatherer";
+
+        if (role == 1) return "Tank";
+        if (role == 4) return "Healer";
+        if (role == 2) return "Melee";
+
+        // Split Role 3 (Ranged DPS) into Physical Ranged vs Magical Ranged (Caster)
+        if (jobId is 5 or 23 or 31 or 38) // ARC, BRD, MCH, DNC
+            return "Ranged";
+
+        return "Caster";
+    }
+
+    /// <summary>
+    /// Equips the specified FFXIV Gearset natively via RaptureGearsetModule with combat/GPose guards.
+    /// </summary>
+    public void ExecuteEquipGearset(byte gearsetId, string label)
+    {
+        _ = _framework.RunOnTick(() =>
+        {
+            try
+            {
+                if (!_clientState.IsLoggedIn)
+                    return;
+
+                if (_clientState.IsGPosing)
+                {
+                    _chatGui.PrintError("[QuickWheel] Cannot switch gearsets while inside GPose.");
+                    return;
+                }
+
+                if (_condition[ConditionFlag.InCombat])
+                {
+                    _chatGui.PrintError("[QuickWheel] Cannot switch gearsets while in combat.");
+                    return;
+                }
+
+                if (_condition[ConditionFlag.BetweenAreas] || _condition[ConditionFlag.BetweenAreas51] ||
+                    _condition[ConditionFlag.OccupiedInCutSceneEvent] || _condition[ConditionFlag.WatchingCutscene])
+                {
+                    _chatGui.PrintError("[QuickWheel] Cannot switch gearsets during area transitions or cutscenes.");
+                    return;
+                }
+
+                if (!EquipGearsetUnsafe(gearsetId))
+                    _chatGui.PrintError($"[QuickWheel] Failed to equip gearset \"{label}\".");
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "QuickWheel: Failed to equip gearset {Id}.", gearsetId);
+                _chatGui.PrintError($"[QuickWheel] Error switching gearset: {ex.Message}");
+            }
+        });
+    }
+
+    private static unsafe bool EquipGearsetUnsafe(byte gearsetId)
+    {
+        var module = RaptureGearsetModule.Instance();
+        if (module == null || !module->IsValidGearset(gearsetId))
+            return false;
+
+        return module->EquipGearset(gearsetId) == 0;
+    }
+
+    /// <summary>
+    /// Lazy-loaded visual picker catalog for Emotes, Mounts, Minions, and Fashion Accessories
+    /// with live unlock filtering via FFXIV UIState.
+    /// </summary>
+    public IReadOnlyList<CollectibleSnapshot> GetCollectibles(CollectibleKind kind, bool unlockedOnly)
+    {
+        if (!_collectibleRawCache.TryGetValue(kind, out var raw))
+        {
+            raw = BuildCollectibleCatalog(kind);
+            _collectibleRawCache[kind] = raw;
+        }
+
+        if (!_clientState.IsLoggedIn)
+            return raw;
+
+        var result = new List<CollectibleSnapshot>(raw.Count);
+        foreach (var item in raw)
+        {
+            bool unlocked = IsCollectibleUnlockedUnsafe(kind, item.RowId);
+            if (unlockedOnly && !unlocked)
+                continue;
+            result.Add(item with { IsUnlocked = unlocked });
+        }
+
+        return result;
+    }
+
+    private List<CollectibleSnapshot> BuildCollectibleCatalog(CollectibleKind kind)
+    {
+        var list = new List<CollectibleSnapshot>(256);
+        try
+        {
+            switch (kind)
+            {
+                case CollectibleKind.Emote:
+                {
+                    var sheet = _dataManager.GetExcelSheet<Emote>();
+                    if (sheet == null) break;
+                    foreach (var row in sheet)
+                    {
+                        if (row.RowId == 0 || row.Icon == 0) continue;
+                        string name = row.Name.ExtractText();
+                        string cmd = row.TextCommand.ValueNullable?.Command.ExtractText() ?? string.Empty;
+                        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(cmd)) continue;
+                        list.Add(new CollectibleSnapshot(row.RowId, name, cmd, row.Icon, false));
+                    }
+                    break;
+                }
+                case CollectibleKind.Mount:
+                {
+                    var sheet = _dataManager.GetExcelSheet<Mount>();
+                    if (sheet == null) break;
+                    foreach (var row in sheet)
+                    {
+                        if (row.RowId == 0 || row.Icon == 0) continue;
+                        string name = CapitalizeFirst(row.Singular.ExtractText());
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+                        list.Add(new CollectibleSnapshot(row.RowId, name, $"/mount \"{name}\"", row.Icon, false));
+                    }
+                    break;
+                }
+                case CollectibleKind.Minion:
+                {
+                    var sheet = _dataManager.GetExcelSheet<Companion>();
+                    if (sheet == null) break;
+                    foreach (var row in sheet)
+                    {
+                        if (row.RowId == 0 || row.Icon == 0) continue;
+                        string name = CapitalizeFirst(row.Singular.ExtractText());
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+                        list.Add(new CollectibleSnapshot(row.RowId, name, $"/minion \"{name}\"", row.Icon, false));
+                    }
+                    break;
+                }
+                case CollectibleKind.Fashion:
+                {
+                    var sheet = _dataManager.GetExcelSheet<Ornament>();
+                    if (sheet == null) break;
+                    foreach (var row in sheet)
+                    {
+                        if (row.RowId == 0 || row.Icon == 0) continue;
+                        string name = CapitalizeFirst(row.Singular.ExtractText());
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+                        list.Add(new CollectibleSnapshot(row.RowId, name, $"/fashion \"{name}\"", row.Icon, false));
+                    }
+                    break;
+                }
+            }
+
+            list.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "QuickWheel: Failed to build collectible catalog for {Kind}.", kind);
+        }
+
+        return list;
+    }
+
+    private unsafe bool IsCollectibleUnlockedUnsafe(CollectibleKind kind, uint rowId)
+    {
+        try
+        {
+            var uiState = UIState.Instance();
+            var playerState = FFXIVClientStructs.FFXIV.Client.Game.UI.PlayerState.Instance();
+
+            return kind switch
+            {
+                CollectibleKind.Emote   => uiState == null || IsEmoteUnlocked(uiState, rowId),
+                CollectibleKind.Mount   => playerState == null || playerState->IsMountUnlocked(rowId),
+                CollectibleKind.Minion  => uiState == null || uiState->IsCompanionUnlocked(rowId),
+                CollectibleKind.Fashion => playerState == null || playerState->IsOrnamentUnlocked(rowId),
+                _ => true,
+            };
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private unsafe bool IsEmoteUnlocked(UIState* uiState, uint emoteId)
+    {
+        var sheet = _dataManager.GetExcelSheet<Emote>();
+        if (sheet == null || !sheet.TryGetRow(emoteId, out var row))
+            return false;
+
+        uint unlockLink = row.UnlockLink;
+        if (unlockLink == 0)
+            return true;
+
+        return uiState->IsUnlockLinkUnlockedOrQuestCompleted(unlockLink);
+    }
+
+    private static string CapitalizeFirst(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+        string t = text.Trim();
+        return char.IsUpper(t[0]) ? t : char.ToUpperInvariant(t[0]) + t[1..];
     }
 
     private static string SanitizeCommand(string raw)

@@ -30,6 +30,9 @@ public sealed class SettingsWindow
     private int _previewAtlasSubPage;
     private int _previewAtlasRegionIdx;
     private int _friendIconEditIdx = -1;
+    private CollectibleKind _collectiblePickerKind = CollectibleKind.Emote;
+    private string _collectibleSearch = string.Empty;
+    private bool _collectibleUnlockedOnly = true;
 
     private static readonly (int Code, string Name)[] FriendIconPresets =
     [
@@ -246,9 +249,11 @@ public sealed class SettingsWindow
                     : string.Empty;
                 string countTag = _config.Pages[i].IsFriendAtlas
                     ? "Friends"
-                    : (_config.Pages[i].IsTeleportAtlas
-                        ? "Atlas"
-                        : _config.Pages[i].Slots.Count.ToString());
+                    : (_config.Pages[i].IsGearsetAtlas
+                        ? "Gearsets"
+                        : (_config.Pages[i].IsTeleportAtlas
+                            ? "Atlas"
+                            : _config.Pages[i].Slots.Count.ToString()));
                 if (ImGui.Selectable($"{_config.Pages[i].Name} ({countTag}){hkTag}##ring_{i}", sel))
                 {
                     _editPageIndex = i;
@@ -316,6 +321,15 @@ public sealed class SettingsWindow
             ImGui.SetTooltip("Create a 2-ring Friend Estate Atlas (Inner Ring = Friends, Outer Ring = Apartments / Private Estates + auto-teleport).");
 
         ImGui.SameLine();
+        if (ImGui.Button("+ Gearset Atlas"))
+        {
+            CreateGearsetAtlasRing();
+            _saveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Create a 2-ring Job / Gearset Atlas (Inner Ring = Roles, Outer Ring = Your saved Gearsets with native Job Icons).");
+
+        ImGui.SameLine();
         if (ImGui.Button("+ Quick TP Ring"))
         {
             CreateTeleportRingFromFavorites();
@@ -363,6 +377,27 @@ public sealed class SettingsWindow
                 page.DisableInGpose = ringDisableGpose;
                 _saveConfig();
             }
+
+            ImGui.SameLine(0f, 14f);
+            bool useRingColor = page.UseCustomAccent;
+            if (ImGui.Checkbox("Ring Color##ringAccentEn", ref useRingColor))
+            {
+                page.UseCustomAccent = useRingColor;
+                if (useRingColor && page.CustomAccentColor.W <= 0.01f)
+                    page.CustomAccentColor = _config.AccentColor;
+                _saveConfig();
+            }
+            if (page.UseCustomAccent)
+            {
+                ImGui.SameLine(0f, 6f);
+                Vector4 ringCol = page.CustomAccentColor;
+                if (ImGui.ColorEdit4("##ringAccentPick", ref ringCol, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoAlpha))
+                {
+                    ringCol.W = 1f;
+                    page.CustomAccentColor = ringCol;
+                    _saveConfig();
+                }
+            }
         }
 
         DrawRingNamePopups(page);
@@ -375,6 +410,12 @@ public sealed class SettingsWindow
         if (page.IsFriendAtlas)
         {
             DrawFriendAtlasEditor(page, availH);
+            return;
+        }
+
+        if (page.IsGearsetAtlas)
+        {
+            DrawGearsetAtlasEditor(page, availH);
             return;
         }
 
@@ -470,7 +511,8 @@ public sealed class SettingsWindow
                     outerEase: 1f,
                     invoker: _invoker,
                     iconFont: _iconFont,
-                    radiusOverride: previewOuter);
+                    radiusOverride: previewOuter,
+                    accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null);
             }
             else
             {
@@ -805,7 +847,8 @@ public sealed class SettingsWindow
                     outerEase: 1f,
                     invoker: _invoker,
                     iconFont: _iconFont,
-                    radiusOverride: previewOuter);
+                    radiusOverride: previewOuter,
+                    accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null);
             }
             else
             {
@@ -954,6 +997,153 @@ public sealed class SettingsWindow
             ImGui.CloseCurrentPopup();
 
         ImGui.EndPopup();
+    }
+
+    private void CreateGearsetAtlasRing()
+    {
+        string name = _config.Pages.Any(p => string.Equals(p.Name, "Gearset Atlas", StringComparison.OrdinalIgnoreCase))
+            ? $"Gearset Atlas {_config.Pages.Count + 1}"
+            : "Gearset Atlas";
+
+        _config.Pages.Add(new WheelPage
+        {
+            Name = name,
+            IsGearsetAtlas = true,
+            DisableInGpose = true,
+        });
+
+        _editPageIndex = _config.Pages.Count - 1;
+        _editSlotIndex = 0;
+        _previewAtlasSubPage = 0;
+        _previewAtlasRegionIdx = 0;
+    }
+
+    private void DrawGearsetAtlasEditor(WheelPage page, float availH)
+    {
+        var roleGroups = _invoker.GameBridge.GetGearsetRoleGroups();
+        int totalSubPages = WheelOverlay.BuildGearsetAtlasVisiblePage(roleGroups, ref _previewAtlasSubPage, _previewAtlasRegions);
+
+        if (_previewAtlasRegions.Count == 0)
+            _previewAtlasRegionIdx = -1;
+        else
+            _previewAtlasRegionIdx = Math.Clamp(_previewAtlasRegionIdx, 0, _previewAtlasRegions.Count - 1);
+
+        // Left Pane: Live 2-Ring Interactive Preview
+        ImGui.BeginChild("##GearsetAtlasPreviewPane", new Vector2(310f, availH), true);
+        {
+            float previewH = 260f;
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            Vector2 boxSize = new(ImGui.GetContentRegionAvail().X, previewH);
+            Vector2 center = origin + boxSize * 0.5f;
+
+            ImGui.InvisibleButton("##GearsetAtlasPreviewCanvas", boxSize);
+            bool hovered = ImGui.IsItemHovered();
+
+            var dl = ImGui.GetWindowDrawList();
+            dl.AddRectFilled(origin, origin + boxSize, WheelTheme.ToU32(0.045f, 0.052f, 0.072f, 0.72f), 6f);
+            dl.AddRect(origin, origin + boxSize, WheelTheme.ToU32(0.45f, 0.92f, 0.68f, 0.18f), 6f);
+
+            float previewOuter = MathF.Min(boxSize.X, boxSize.Y) * 0.45f;
+            if (hovered && _previewAtlasRegions.Count > 0)
+            {
+                float totalNominal = _config.OuterRadius + WheelOverlay.AtlasOuterRingGap + WheelOverlay.AtlasOuterRingWidth;
+                float ratio = previewOuter / MathF.Max(1f, totalNominal);
+                float midR = _config.OuterRadius * ratio;
+                float deadR = _config.InnerRadius * ratio * 0.88f;
+                float dist = (ImGui.GetMousePos() - center).Length();
+                if (dist >= deadR && dist <= midR + 6f)
+                {
+                    int hit = WheelOverlay.HitTestSlice(center, ImGui.GetMousePos(), deadR, _previewAtlasRegions.Count);
+                    if (hit >= 0)
+                        _previewAtlasRegionIdx = hit;
+                }
+            }
+
+            if (_previewAtlasRegions.Count > 0)
+            {
+                WheelOverlay.DrawTeleportAtlasVisual(
+                    dl,
+                    center,
+                    _config,
+                    page.Name,
+                    _previewAtlasRegions,
+                    _previewAtlasSubPage,
+                    totalSubPages,
+                    _previewAtlasRegionIdx,
+                    hoveredAethIdx: -1,
+                    innerHoverAnims: ReadOnlySpan<float>.Empty,
+                    outerHoverAnims: ReadOnlySpan<float>.Empty,
+                    ease: 1f,
+                    outerEase: 1f,
+                    invoker: _invoker,
+                    iconFont: _iconFont,
+                    radiusOverride: previewOuter,
+                    accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null);
+            }
+            else
+            {
+                string msg = "Login to preview gearsets";
+                Vector2 sz = ImGui.CalcTextSize(msg);
+                dl.AddText(center - sz * 0.5f, WheelTheme.ToU32(WheelTheme.MutedText), msg);
+            }
+
+            dl.AddText(origin + new Vector2(8f, 6f), WheelTheme.ToU32(0.55f, 0.95f, 0.75f, 0.78f), "Hover role to preview gearsets");
+        }
+        ImGui.EndChild();
+
+        ImGui.SameLine();
+
+        // Right Pane: Info & Detected Gearsets by Role
+        ImGui.BeginChild("##GearsetAtlasInfoPane", new Vector2(0f, availH), true);
+        {
+            ImGui.TextColored(new Vector4(0.45f, 0.92f, 0.68f, 1.00f), "Concentric 2-Ring Job / Gearset Atlas");
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            ImGui.TextWrapped("Automatically synced with your character's saved FFXIV Gearsets:");
+            ImGui.BulletText("Inner Ring: Select a Role (Tank, Healer, Melee, Phys Ranged, Caster, Crafter, Gatherer).");
+            ImGui.BulletText("Outer Ring: Shows your saved Gearsets with native FFXIV Job Icons and Item Level.");
+            ImGui.BulletText("Release or Click in Outer Ring -> equips the gearset immediately (blocked in combat/GPose).");
+            ImGui.Spacing();
+
+            int switchGuard = _config.AtlasRegionSwitchDelayMs;
+            ImGui.SetNextItemWidth(200f);
+            if (ImGui.SliderInt("Anti-Swipe Guard##gsGuard", ref switchGuard, 0, 450, "%d ms"))
+            {
+                _config.AtlasRegionSwitchDelayMs = switchGuard;
+                _saveConfig();
+            }
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            int totalSets = roleGroups.Sum(r => r.Gearsets.Count);
+            ImGui.TextColored(WheelTheme.MutedText, $"Detected Gearsets ({totalSets} across {roleGroups.Count} roles):");
+
+            ImGui.BeginChild("##GearsetRoleList", new Vector2(0f, 0f), false);
+            for (int i = 0; i < roleGroups.Count; i++)
+            {
+                var r = roleGroups[i];
+                if (ImGui.TreeNode($"{r.Name} ({r.Gearsets.Count})##gs_role_{i}"))
+                {
+                    foreach (var gs in r.Gearsets)
+                    {
+                        if (_invoker.TryGetGameIconWrap(gs.JobIconId, out var jw) && jw != null)
+                        {
+                            ImGui.Image(jw.Handle, new Vector2(16f, 16f));
+                            ImGui.SameLine(0f, 6f);
+                        }
+                        string curTag = gs.IsCurrent ? "  [Equipped]" : string.Empty;
+                        ImGui.TextColored(gs.IsCurrent ? WheelTheme.OnlineDot : WheelTheme.MutedText,
+                            $"{gs.Name}  ({gs.JobAbbrev} · iLvl {gs.ItemLevel}){curTag}");
+                    }
+                    ImGui.TreePop();
+                }
+            }
+            ImGui.EndChild();
+        }
+        ImGui.EndChild();
     }
 
     private void CreateTeleportAtlasRing()
@@ -1264,6 +1454,38 @@ public sealed class SettingsWindow
                 _saveConfig();
             }
 
+            ImGui.TextColored(WheelTheme.MutedText, "Visual FFXIV Pickers (Auto-fills Label, Command & Game Icon):");
+            if (ImGui.SmallButton("Emote..."))
+            {
+                _collectiblePickerKind = CollectibleKind.Emote;
+                _collectibleSearch = string.Empty;
+                ImGui.OpenPopup("##CollectibleVisualPicker");
+            }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Mount..."))
+            {
+                _collectiblePickerKind = CollectibleKind.Mount;
+                _collectibleSearch = string.Empty;
+                ImGui.OpenPopup("##CollectibleVisualPicker");
+            }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Minion..."))
+            {
+                _collectiblePickerKind = CollectibleKind.Minion;
+                _collectibleSearch = string.Empty;
+                ImGui.OpenPopup("##CollectibleVisualPicker");
+            }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Fashion..."))
+            {
+                _collectiblePickerKind = CollectibleKind.Fashion;
+                _collectibleSearch = string.Empty;
+                ImGui.OpenPopup("##CollectibleVisualPicker");
+            }
+
+            DrawCollectiblePickerPopup(slot);
+
+            ImGui.Spacing();
             ImGui.TextColored(WheelTheme.MutedText, "Quick FFXIV Presets:");
             for (int i = 0; i < GameCommandPresets.Length; i++)
             {
@@ -2510,6 +2732,92 @@ public sealed class SettingsWindow
         if (n.Contains("glamour") || n.Contains("mare") || n.Contains("customize")) return 0xF553;
         if (n.Contains("simple") || n.Contains("tweak") || n.Contains("config")) return 0xF1DE;
         return 0;
+    }
+
+    private void DrawCollectiblePickerPopup(WheelSlot slot)
+    {
+        ImGui.SetNextWindowSize(new Vector2(460f, 430f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup("##CollectibleVisualPicker"))
+            return;
+
+        string kindTitle = _collectiblePickerKind switch
+        {
+            CollectibleKind.Emote   => "Pick FFXIV Emote",
+            CollectibleKind.Mount   => "Pick FFXIV Mount",
+            CollectibleKind.Minion  => "Pick FFXIV Minion",
+            CollectibleKind.Fashion => "Pick Fashion Accessory",
+            _ => "Pick FFXIV Action",
+        };
+
+        ImGui.TextColored(_config.AccentColor, kindTitle);
+        ImGui.SameLine(ImGui.GetContentRegionAvail().X - 115f);
+        ImGui.Checkbox("Unlocked only", ref _collectibleUnlockedOnly);
+        ImGui.Separator();
+
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputTextWithHint("##colSearch", "Search by name or command...", ref _collectibleSearch, 64);
+        ImGui.Spacing();
+
+        var items = _invoker.GameBridge.GetCollectibles(_collectiblePickerKind, _collectibleUnlockedOnly);
+
+        ImGui.BeginChild("##colScroll", new Vector2(0f, -34f), true);
+        if (items.Count == 0)
+        {
+            ImGui.TextColored(WheelTheme.MutedText, "No unlocked items found (or character is not logged in).");
+        }
+        else
+        {
+            int shown = 0;
+            for (int i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                if (!string.IsNullOrWhiteSpace(_collectibleSearch) &&
+                    !item.Name.Contains(_collectibleSearch, StringComparison.OrdinalIgnoreCase) &&
+                    !item.Command.Contains(_collectibleSearch, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (shown >= 350)
+                {
+                    ImGui.TextColored(WheelTheme.MutedText, "...type to narrow results...");
+                    break;
+                }
+
+                shown++;
+                ImGui.PushID((int)item.RowId);
+                if (_invoker.TryGetGameIconWrap(item.IconId, out var wrap) && wrap != null)
+                {
+                    ImGui.Image(wrap.Handle, new Vector2(22f, 22f));
+                    ImGui.SameLine(0f, 8f);
+                }
+
+                bool locked = !item.IsUnlocked;
+                if (locked)
+                    ImGui.PushStyleColor(ImGuiCol.Text, WheelTheme.MutedText);
+
+                string rowText = _collectiblePickerKind == CollectibleKind.Emote
+                    ? $"{item.Name}   ({item.Command})"
+                    : item.Name;
+
+                if (ImGui.Selectable($"{rowText}##col_row", false, ImGuiSelectableFlags.None, new Vector2(0f, 22f)))
+                {
+                    slot.Label = item.Name.Length > 28 ? item.Name[..28] : item.Name;
+                    slot.Target = item.Command;
+                    slot.GameIconId = item.IconId;
+                    _saveConfig();
+                    ImGui.CloseCurrentPopup();
+                }
+
+                if (locked)
+                    ImGui.PopStyleColor();
+                ImGui.PopID();
+            }
+        }
+        ImGui.EndChild();
+
+        if (ImGui.Button("Close", new Vector2(-1f, 0f)))
+            ImGui.CloseCurrentPopup();
+
+        ImGui.EndPopup();
     }
 
     private void SetHotkey(int vk, bool ctrl, bool alt, bool shift)
