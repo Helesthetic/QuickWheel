@@ -201,8 +201,8 @@ public sealed class WheelConfig : IPluginConfiguration
     public int HoverAutoSwitchDelayMs { get; set; } = 280;
     public int AtlasRegionSwitchDelayMs { get; set; } = 180;
     public bool BlockWhenGameChatActive { get; set; } = true;
-    public bool AutoSwitchGposePage { get; set; } = true;
-    public int GposePageIndex { get; set; } = 1;
+    public bool AutoSwitchGposePage { get; set; }
+    public int GposePageIndex { get; set; }
     public bool DisableInCutscene { get; set; } = true;
     public bool DisableInCombat { get; set; }
     public bool DisableInDuty { get; set; }
@@ -245,7 +245,7 @@ public sealed class WheelConfig : IPluginConfiguration
         {
             Pages.Add(new WheelPage
             {
-                Name = "General",
+                Name = "Default",
                 Slots =
                 [
                     new WheelSlot
@@ -264,26 +264,10 @@ public sealed class WheelConfig : IPluginConfiguration
                     },
                     new WheelSlot
                     {
-                        Label = "Penumbra",
-                        ActionType = WheelActionType.PluginMainUi,
-                        Target = "Penumbra",
-                        FallbackCommand = "/penumbra",
-                        IconCode = 0xF53F, // Palette
-                    },
-                    new WheelSlot
-                    {
-                        Label = "Glamourer",
-                        ActionType = WheelActionType.PluginMainUi,
-                        Target = "Glamourer",
-                        FallbackCommand = "/glamourer",
-                        IconCode = 0xF553, // Tshirt
-                    },
-                    new WheelSlot
-                    {
-                        Label = "GPose Ring",
-                        ActionType = WheelActionType.SwitchPage,
-                        Target = "GPose Studio",
-                        IconCode = 0xF008, // Film
+                        Label = "Dalamud Settings",
+                        ActionType = WheelActionType.SlashCommand,
+                        Target = "/xlsettings",
+                        IconCode = 0xF013, // Cog
                     },
                     new WheelSlot
                     {
@@ -291,61 +275,6 @@ public sealed class WheelConfig : IPluginConfiguration
                         ActionType = WheelActionType.SlashCommand,
                         Target = "/qwheel",
                         IconCode = 0xF1DE, // SlidersH
-                    },
-                ],
-            });
-
-            Pages.Add(new WheelPage
-            {
-                Name = "GPose Studio",
-                Slots =
-                [
-                    new WheelSlot
-                    {
-                        Label = "Lumia Studio",
-                        ActionType = WheelActionType.PluginMainUi,
-                        Target = "LumiaStudio",
-                        FallbackCommand = "/lumia",
-                        IconCode = 0xF0EB, // Lightbulb
-                    },
-                    new WheelSlot
-                    {
-                        Label = "Scena 3D",
-                        ActionType = WheelActionType.PluginMainUi,
-                        Target = "Scena",
-                        FallbackCommand = "/scena",
-                        IconCode = 0xF1B2, // Cube
-                    },
-                    new WheelSlot
-                    {
-                        Label = "Brio",
-                        ActionType = WheelActionType.PluginMainUi,
-                        Target = "Brio",
-                        FallbackCommand = "/brio",
-                        IconCode = 0xF008, // Film
-                    },
-                    new WheelSlot
-                    {
-                        Label = "Ktisis",
-                        ActionType = WheelActionType.PluginMainUi,
-                        Target = "Ktisis",
-                        FallbackCommand = "/ktisis",
-                        IconCode = 0xF183, // Pose
-                    },
-                    new WheelSlot
-                    {
-                        Label = "Glamourer",
-                        ActionType = WheelActionType.PluginMainUi,
-                        Target = "Glamourer",
-                        FallbackCommand = "/glamourer",
-                        IconCode = 0xF553, // Tshirt
-                    },
-                    new WheelSlot
-                    {
-                        Label = "General Ring",
-                        ActionType = WheelActionType.SwitchPage,
-                        Target = "General",
-                        IconCode = 0xF015, // Home
                     },
                 ],
             });
