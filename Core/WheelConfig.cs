@@ -14,6 +14,7 @@ public enum WheelActionType
     SwitchPage = 3,
     GameCommand = 4,
     MultiAction = 5,
+    Teleport = 6,
 }
 
 public enum WheelActivationMode
@@ -280,7 +281,7 @@ public sealed class WheelConfig : IPluginConfiguration
             foreach (var slot in page.Slots)
             {
                 slot.ComboSteps ??= [];
-                if ((int)slot.ActionType < 0 || (int)slot.ActionType > (int)WheelActionType.MultiAction)
+                if ((int)slot.ActionType < 0 || (int)slot.ActionType > (int)WheelActionType.Teleport)
                     slot.ActionType = WheelActionType.SlashCommand;
             }
         }

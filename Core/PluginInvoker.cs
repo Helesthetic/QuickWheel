@@ -59,6 +59,7 @@ public sealed class PluginInvoker
         _lastRefreshUtc = now;
         _pluginCache.Clear();
         _sortedPlugins.Clear();
+        _gameBridge.RefreshAetherytes(force);
 
         try
         {
@@ -166,6 +167,10 @@ public sealed class PluginInvoker
             case WheelActionType.GameCommand:
                 return !string.IsNullOrWhiteSpace(slot.Target);
 
+            case WheelActionType.Teleport:
+                return GameBridge.TryParseTeleportTarget(slot.Target, out uint aethId, out byte subIdx) &&
+                       _gameBridge.TryGetAetheryte(aethId, subIdx, out _);
+
             case WheelActionType.MultiAction:
                 return slot.ComboSteps.Count > 0 && slot.ComboSteps.Any(s => !string.IsNullOrWhiteSpace(s.Target));
 
@@ -198,8 +203,19 @@ public sealed class PluginInvoker
             WheelActionType.SwitchPage     => "Switch Ring",
             WheelActionType.GameCommand    => $"Game · {slot.Target}",
             WheelActionType.MultiAction    => $"Combo · {slot.ComboSteps.Count} steps",
+            WheelActionType.Teleport       => FormatTeleportSubtitle(slot.Target),
             _ => string.Empty,
         };
+    }
+
+    private string FormatTeleportSubtitle(string target)
+    {
+        if (GameBridge.TryParseTeleportTarget(target, out uint aethId, out byte subIdx) &&
+            _gameBridge.TryGetAetheryte(aethId, subIdx, out var snap))
+        {
+            return $"Teleport · {snap.CostText}";
+        }
+        return "Teleport";
     }
 
     /// <summary>
@@ -245,6 +261,13 @@ public sealed class PluginInvoker
                 case WheelActionType.GameCommand:
                     if (!string.IsNullOrWhiteSpace(slot.Target))
                         _gameBridge.ExecuteGameCommand(slot.Target);
+                    return true;
+
+                case WheelActionType.Teleport:
+                    if (GameBridge.TryParseTeleportTarget(slot.Target, out uint aethId, out byte subIdx))
+                        _gameBridge.ExecuteTeleport(aethId, subIdx, slot.Label);
+                    else
+                        _chatGui.PrintError($"[QuickWheel] Target Teleport \"{slot.Label}\" belum dipilih.");
                     return true;
 
                 case WheelActionType.MultiAction:

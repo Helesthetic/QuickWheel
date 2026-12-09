@@ -19,6 +19,7 @@ public sealed class SettingsWindow
     private int _comboPickerStepIdx = -1;
     private string _pluginSearch = string.Empty;
     private string _commandSearch = string.Empty;
+    private string _aetheryteSearch = string.Empty;
     private string _newPageName = string.Empty;
     private string _importBuffer = string.Empty;
     private string _importExportStatus = string.Empty;
@@ -264,6 +265,15 @@ public sealed class SettingsWindow
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Isi ring ini otomatis dengan hingga 8 plugin Dalamud yang sedang aktif & memiliki UI.");
 
+        ImGui.SameLine();
+        if (ImGui.Button("+ Teleport Ring"))
+        {
+            CreateTeleportRingFromFavorites();
+            _saveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Buat ring Teleport baru otomatis dari House/Apartment & Favorite Aetheryte karakter ini.");
+
         // Per-Ring Dedicated Hotkey Strip
         ImGui.AlignTextToFramePadding();
         ImGui.TextColored(WheelTheme.MutedText, "Ring Hotkey:");
@@ -443,6 +453,7 @@ public sealed class SettingsWindow
                 WheelActionType.SwitchPage  => "[Ring]",
                 WheelActionType.GameCommand => "[Game]",
                 WheelActionType.MultiAction => $"[Combo×{slot.ComboSteps.Count}]",
+                WheelActionType.Teleport    => avail ? "[TP]" : "[OFF]",
                 _ => avail ? "[ON]" : "[OFF]",
             };
 
@@ -507,6 +518,7 @@ public sealed class SettingsWindow
             "Switch Wheel Ring / Page",
             "Run Native FFXIV Command (/gpose, /visor, ...)",
             "Multi-Action / Studio Combo (Multiple Steps)",
+            "Auto Teleport (Aetheryte / Estate)",
         ];
         ImGui.SetNextItemWidth(-1f);
         if (ImGui.Combo("Action##slotAction", ref actionType, actionNames, actionNames.Length))
@@ -514,6 +526,8 @@ public sealed class SettingsWindow
             slot.ActionType = (WheelActionType)actionType;
             if (slot.ActionType == WheelActionType.MultiAction && slot.ComboSteps.Count == 0)
                 slot.ComboSteps.Add(new WheelComboStep { ActionType = WheelActionType.PluginMainUi });
+            else if (slot.ActionType == WheelActionType.Teleport && slot.GameIconId == 0)
+                slot.GameIconId = 111u; // Native Teleport icon
             _saveConfig();
         }
 
@@ -631,11 +645,16 @@ public sealed class SettingsWindow
         {
             DrawComboEditor(slot);
         }
+        else if (slot.ActionType == WheelActionType.Teleport)
+        {
+            DrawTeleportEditor(slot);
+        }
 
         // Shared popups for Slot & Combo Steps
         DrawInstalledPluginPickerPopup(slot);
         DrawCommandPickerPopup(slot, isFallback: false);
         DrawCommandPickerPopup(slot, isFallback: true);
+        DrawAetherytePickerPopup(slot);
 
         ImGui.Spacing();
         ImGui.Separator();
@@ -663,6 +682,143 @@ public sealed class SettingsWindow
                 _saveConfig();
             }
         }
+    }
+
+    private void DrawTeleportEditor(WheelSlot slot)
+    {
+        string target = slot.Target;
+        float pickBtnW = 156f;
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - pickBtnW - 8f);
+        if (ImGui.InputTextWithHint("##tpTarget", "AetheryteId:SubIndex (pilih via tombol)", ref target, 32))
+        {
+            slot.Target = target;
+            _saveConfig();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Pick Aetheryte...", new Vector2(pickBtnW, 0f)))
+        {
+            _aetheryteSearch = string.Empty;
+            _invoker.GameBridge.RefreshAetherytes(force: true);
+            ImGui.OpenPopup("##AetherytePickerPopup");
+        }
+
+        if (GameBridge.TryParseTeleportTarget(slot.Target, out uint aethId, out byte subIdx) &&
+            _invoker.GameBridge.TryGetAetheryte(aethId, subIdx, out var snap))
+        {
+            string zoneSuffix = string.IsNullOrWhiteSpace(snap.ZoneName) ? string.Empty : $" ({snap.ZoneName})";
+            ImGui.TextColored(WheelTheme.OnlineDot, $"Unlocked: {snap.DisplayName}{zoneSuffix}  ·  {snap.CostText}");
+        }
+        else if (!string.IsNullOrWhiteSpace(slot.Target))
+        {
+            ImGui.TextColored(WheelTheme.Warning, $"Aetheryte \"{slot.Target}\" belum terbuka di karakter ini atau tidak valid.");
+        }
+        else
+        {
+            ImGui.TextColored(WheelTheme.MutedText, "Klik 'Pick Aetheryte...' untuk memilih kota, estate, atau apartment tujuan.");
+        }
+    }
+
+    private void DrawAetherytePickerPopup(WheelSlot slot)
+    {
+        ImGui.SetNextWindowSize(new Vector2(480f, 390f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup("##AetherytePickerPopup"))
+            return;
+
+        ImGui.TextColored(_config.AccentColor, "Unlocked Aetherytes & Estates");
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputTextWithHint("##aethSearch", "Cari kota, zona, estate, apartment...", ref _aetheryteSearch, 64);
+        ImGui.Separator();
+
+        ImGui.BeginChild("##aethPickerList", new Vector2(0f, -32f), false);
+        var list = _invoker.GameBridge.GetUnlockedAetherytes();
+        if (list.Count == 0)
+        {
+            ImGui.TextColored(WheelTheme.MutedText, "Belum ada daftar Aetheryte (pastikan karakter sudah login).");
+        }
+        else
+        {
+            foreach (var a in list)
+            {
+                if (!string.IsNullOrWhiteSpace(_aetheryteSearch) &&
+                    !a.DisplayName.Contains(_aetheryteSearch, StringComparison.OrdinalIgnoreCase) &&
+                    !a.ZoneName.Contains(_aetheryteSearch, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string tag = a.IsHousing ? "[Home]" : (a.IsFavourite ? "[Fav]" : (a.GilCost == 0 ? "[Free]" : "     "));
+                string zone = string.IsNullOrWhiteSpace(a.ZoneName) ? string.Empty : $"  ({a.ZoneName})";
+                string row = $"{tag} {a.DisplayName}{zone}  —  {a.CostText}";
+
+                if (ImGui.Selectable($"{row}##pick_aeth_{a.AetheryteId}_{a.SubIndex}"))
+                {
+                    slot.Target = a.TargetKey;
+                    slot.Label = ShortenAetheryteLabel(a);
+                    slot.GameIconId = 111u; // Native Teleport icon
+                    _saveConfig();
+                    ImGui.CloseCurrentPopup();
+                }
+            }
+        }
+        ImGui.EndChild();
+
+        if (ImGui.Button("Close", new Vector2(-1f, 0f)))
+            ImGui.CloseCurrentPopup();
+
+        ImGui.EndPopup();
+    }
+
+    private void CreateTeleportRingFromFavorites()
+    {
+        var list = _invoker.GameBridge.GetUnlockedAetherytes(forceRefresh: true);
+        var picks = list.Where(a => a.IsHousing || a.IsFavourite || a.GilCost == 0).Take(7).ToList();
+        if (picks.Count < 4)
+            picks = list.Take(7).ToList();
+
+        var tpPage = new WheelPage
+        {
+            Name = _config.Pages.Any(p => string.Equals(p.Name, "Teleport", StringComparison.OrdinalIgnoreCase))
+                ? $"Teleport {_config.Pages.Count + 1}"
+                : "Teleport",
+        };
+
+        foreach (var a in picks)
+        {
+            tpPage.Slots.Add(new WheelSlot
+            {
+                Label = ShortenAetheryteLabel(a),
+                ActionType = WheelActionType.Teleport,
+                Target = a.TargetKey,
+                GameIconId = 111u,
+                IconCode = 0xF14E,
+            });
+        }
+
+        if (_config.Pages.Count > 0)
+        {
+            tpPage.Slots.Add(new WheelSlot
+            {
+                Label = _config.Pages[0].Name,
+                ActionType = WheelActionType.SwitchPage,
+                Target = _config.Pages[0].Name,
+                IconCode = 0xF015,
+            });
+        }
+
+        _config.Pages.Add(tpPage);
+        _editPageIndex = _config.Pages.Count - 1;
+        _editSlotIndex = 0;
+    }
+
+    private static string ShortenAetheryteLabel(AetheryteSnapshot a)
+    {
+        if (a.IsApartment) return "Apartment";
+        if (a.IsSharedHouse) return "Shared House";
+        if (a.IsHousing) return $"Estate W{a.Ward}";
+        if (a.DisplayName.StartsWith("Limsa Lominsa", StringComparison.OrdinalIgnoreCase)) return "Limsa";
+        if (a.DisplayName.StartsWith("New Gridania", StringComparison.OrdinalIgnoreCase)) return "Gridania";
+        if (a.DisplayName.StartsWith("Ul'dah", StringComparison.OrdinalIgnoreCase)) return "Ul'dah";
+        if (a.DisplayName.StartsWith("The Gold Saucer", StringComparison.OrdinalIgnoreCase)) return "Gold Saucer";
+        return a.DisplayName;
     }
 
     private void DrawComboEditor(WheelSlot slot)
