@@ -942,29 +942,15 @@ public sealed class WheelOverlay
         int segments,
         uint col)
     {
-        if (segments < 1 || a1 <= a0)
+        float thickness = rOuter - rInner;
+        if (segments < 1 || a1 <= a0 || thickness <= 0.1f)
             return;
 
-        float da = (a1 - a0) / segments;
-        float prevCos = MathF.Cos(a0);
-        float prevSin = MathF.Sin(a0);
-
-        for (int i = 1; i <= segments; i++)
-        {
-            float a = a0 + i * da;
-            float c = MathF.Cos(a);
-            float s = MathF.Sin(a);
-
-            Vector2 pIn0  = center + new Vector2(prevCos * rInner, prevSin * rInner);
-            Vector2 pOut0 = center + new Vector2(prevCos * rOuter, prevSin * rOuter);
-            Vector2 pOut1 = center + new Vector2(c * rOuter, s * rOuter);
-            Vector2 pIn1  = center + new Vector2(c * rInner, s * rInner);
-
-            dl.AddQuadFilled(pIn0, pOut0, pOut1, pIn1, col);
-
-            prevCos = c;
-            prevSin = s;
-        }
+        // Single contiguous arc stroke eliminates internal anti-aliasing seams between quads
+        float rMid = (rInner + rOuter) * 0.5f;
+        dl.PathClear();
+        dl.PathArcTo(center, rMid, a0, a1, Math.Max(segments, 12));
+        dl.PathStroke(col, ImDrawFlags.None, thickness);
     }
 
     private static void DrawAnnularWedgeOutline(
