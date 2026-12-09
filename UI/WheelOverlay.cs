@@ -634,7 +634,12 @@ public sealed class WheelOverlay
                 string sub = invoker != null
                     ? invoker.GetSlotCenterSubtitle(hovSlot)
                     : hovSlot.ActionType.ToString();
-                DrawCenteredTruncatedText(dl, sub, center + new Vector2(0f, 9.5f * radiusRatio), subCol, rHub * 1.65f, hubTextScale * 0.88f);
+                uint effectiveSubCol = hovSlot.ActionType == WheelActionType.Teleport
+                    ? (sub.Contains("Free", StringComparison.OrdinalIgnoreCase)
+                        ? WheelTheme.ToU32(WheelTheme.OnlineDot, alphaFactor)
+                        : WheelTheme.ToU32(WheelTheme.GilYellow, alphaFactor))
+                    : subCol;
+                DrawCenteredTruncatedText(dl, sub, center + new Vector2(0f, 9.5f * radiusRatio), effectiveSubCol, rHub * 1.65f, hubTextScale * 0.88f);
             }
             else
             {
@@ -1235,8 +1240,8 @@ public sealed class WheelOverlay
                     {
                         DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
                         uint costCol = aeth.GilCost == 0
-                            ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.88f * oAlpha)
-                            : WheelTheme.ToU32(0.64f, 0.74f, 0.86f, 0.78f * oAlpha);
+                            ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
+                            : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
                         DrawCenteredTruncatedText(dl, aeth.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
                     }
                 }
@@ -1343,7 +1348,7 @@ public sealed class WheelOverlay
                 var aeth = regions[lockedRegionIdx].Aetherytes[hoveredAethIdx];
                 DrawCenteredTruncatedText(dl, ShortenOuterAetheryteName(aeth), center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.78f, hubScale);
                 DrawCenteredTruncatedText(dl, aeth.CostText, center + new Vector2(0f, 9f * radiusRatio),
-                    aeth.GilCost == 0 ? WheelTheme.ToU32(WheelTheme.OnlineDot, ease) : subCol, rHub * 1.65f, hubScale * 0.88f);
+                    aeth.GilCost == 0 ? WheelTheme.ToU32(WheelTheme.OnlineDot, ease) : WheelTheme.ToU32(WheelTheme.GilYellow, ease), rHub * 1.65f, hubScale * 0.88f);
             }
             else if (lockedRegionIdx >= 0 && lockedRegionIdx < regCount)
             {
