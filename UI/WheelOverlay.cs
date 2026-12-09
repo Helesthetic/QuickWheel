@@ -32,6 +32,7 @@ public sealed class WheelOverlay
     private int _atlasLockedRegionIdx = -1;
     private int _atlasPendingRegionIdx = -1;
     private float _atlasPendingTimer;
+    private float _atlasCollapseTimer;
     private bool _atlasPointerInOuter;
     private int _atlasHoveredAethIdx = -1;
     private int _atlasPrevHoveredAethIdx = -1;
@@ -97,6 +98,7 @@ public sealed class WheelOverlay
         _atlasLockedRegionIdx = -1;
         _atlasPendingRegionIdx = -1;
         _atlasPendingTimer = 0f;
+        _atlasCollapseTimer = 0f;
         _atlasPointerInOuter = false;
         _atlasHoveredAethIdx = -1;
         _atlasPrevHoveredAethIdx = -1;
@@ -121,6 +123,7 @@ public sealed class WheelOverlay
         _atlasLockedRegionIdx = -1;
         _atlasPendingRegionIdx = -1;
         _atlasPendingTimer = 0f;
+        _atlasCollapseTimer = 0f;
         _atlasPointerInOuter = false;
         _atlasHoveredAethIdx = -1;
         _atlasPrevHoveredAethIdx = -1;
@@ -141,6 +144,7 @@ public sealed class WheelOverlay
         _atlasLockedRegionIdx = -1;
         _atlasPendingRegionIdx = -1;
         _atlasPendingTimer = 0f;
+        _atlasCollapseTimer = 0f;
         _atlasPointerInOuter = false;
         _atlasHoveredAethIdx = -1;
         _atlasPrevHoveredAethIdx = -1;
@@ -983,20 +987,31 @@ public sealed class WheelOverlay
                 return;
             }
 
-            // 3-Zone Concentric Hit Test with Smart Region Lock + Hysteresis + Anti-Swipe Dwell Guard
+            // 4-Zone Concentric Hit Test with Smart Region Lock + Hysteresis + Anti-Swipe Dwell + Auto-Hide Collapse
             Vector2 delta = mouse - _center;
             float dist = delta.Length();
             float innerSwitchThreshold = _atlasPointerInOuter ? MathF.Max(rInner + 16f, rMid - 14f) : (rMid + 4f);
+            float outerMaxRadius = rOuterOut + 28f;
             int hoveredInnerRegion = -1;
 
             if (dist < rInner * 0.88f)
             {
-                // Center deadzone -> cancel selection
+                // Zone 1: Center deadzone -> cancel selection & auto-hide Outer Ring after short dwell
                 _atlasPointerInOuter = false;
                 _atlasHoveredAethIdx = -1;
                 _atlasPrevHoveredAethIdx = -1;
                 _atlasPendingRegionIdx = -1;
                 _atlasPendingTimer = 0f;
+
+                if (_atlasLockedRegionIdx >= 0)
+                {
+                    _atlasCollapseTimer += dt;
+                    if (_atlasCollapseTimer >= 0.16f)
+                    {
+                        _atlasLockedRegionIdx = -1;
+                        _atlasCollapseTimer = 0f;
+                    }
+                }
             }
             else if (dist < innerSwitchThreshold)
             {
@@ -1004,6 +1019,7 @@ public sealed class WheelOverlay
                 _atlasPointerInOuter = false;
                 _atlasHoveredAethIdx = -1;
                 _atlasPrevHoveredAethIdx = -1;
+                _atlasCollapseTimer = 0f;
 
                 int regHit = HitTestSlice(_center, mouse, rInner * 0.88f, _atlasVisibleRegions.Count);
                 hoveredInnerRegion = regHit;
@@ -1046,12 +1062,13 @@ public sealed class WheelOverlay
                     }
                 }
             }
-            else
+            else if (dist <= outerMaxRadius)
             {
-                // Zone 3: Outer Aetheryte Ring (Region stays LOCKED + swipe guard clears immediately)
+                // Zone 3: Outer Aetheryte/Estate Ring (Region stays LOCKED + swipe guard clears immediately)
                 _atlasPointerInOuter = true;
                 _atlasPendingRegionIdx = -1;
                 _atlasPendingTimer = 0f;
+                _atlasCollapseTimer = 0f;
 
                 if (_atlasLockedRegionIdx < 0 && _atlasVisibleRegions.Count > 0)
                 {
@@ -1069,6 +1086,25 @@ public sealed class WheelOverlay
                         if (_atlasHoveredAethIdx >= 0)
                             _invoker.GameBridge.PlayUiSound(GameBridge.SoundHoverTick, config.EnableUiSounds);
                         _atlasPrevHoveredAethIdx = _atlasHoveredAethIdx;
+                    }
+                }
+            }
+            else
+            {
+                // Zone 4: Outside Outer Ring -> clear selection & auto-hide Outer Ring after short dwell
+                _atlasPointerInOuter = false;
+                _atlasHoveredAethIdx = -1;
+                _atlasPrevHoveredAethIdx = -1;
+                _atlasPendingRegionIdx = -1;
+                _atlasPendingTimer = 0f;
+
+                if (_atlasLockedRegionIdx >= 0)
+                {
+                    _atlasCollapseTimer += dt;
+                    if (_atlasCollapseTimer >= 0.16f)
+                    {
+                        _atlasLockedRegionIdx = -1;
+                        _atlasCollapseTimer = 0f;
                     }
                 }
             }
@@ -1278,6 +1314,7 @@ public sealed class WheelOverlay
         _atlasLockedRegionIdx = -1;
         _atlasPendingRegionIdx = -1;
         _atlasPendingTimer = 0f;
+        _atlasCollapseTimer = 0f;
         _atlasPointerInOuter = false;
         _atlasHoveredAethIdx = -1;
         _atlasPrevHoveredAethIdx = -1;
