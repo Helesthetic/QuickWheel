@@ -134,6 +134,8 @@ public sealed class AtlasFriendEntry
     public ulong ContentId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Label { get; set; } = string.Empty;
+    public uint HomeWorldId { get; set; }
+    public string HomeWorldName { get; set; } = string.Empty;
     public int IconCode { get; set; } = 0xF007; // FontAwesome User
     public uint GameIconId { get; set; }
     public List<CachedFriendEstate> CachedEstates { get; set; } = [];
@@ -143,6 +145,8 @@ public sealed class AtlasFriendEntry
         ContentId = ContentId,
         Name = Name,
         Label = Label,
+        HomeWorldId = HomeWorldId,
+        HomeWorldName = HomeWorldName,
         IconCode = IconCode,
         GameIconId = GameIconId,
         CachedEstates = CachedEstates.Select(e => e.Clone()).ToList(),

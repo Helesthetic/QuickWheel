@@ -414,7 +414,7 @@ public sealed class SettingsWindow
 
     private void DrawFriendAtlasEditor(WheelPage page, float availH)
     {
-        int totalSubPages = WheelOverlay.BuildFriendAtlasVisiblePage(_config.AtlasFriends, ref _previewAtlasSubPage, _previewAtlasRegions);
+        int totalSubPages = WheelOverlay.BuildFriendAtlasVisiblePage(_config.AtlasFriends, ref _previewAtlasSubPage, _previewAtlasRegions, _invoker.GameBridge);
 
         if (_previewAtlasRegions.Count == 0)
             _previewAtlasRegionIdx = -1;
@@ -594,7 +594,8 @@ public sealed class SettingsWindow
                         _saveConfig();
                     }
                     ImGui.SameLine();
-                    ImGui.TextColored(WheelTheme.MutedText, fr.Name);
+                    string worldBadge = string.IsNullOrWhiteSpace(fr.HomeWorldName) ? string.Empty : $" ({fr.HomeWorldName})";
+                    ImGui.TextColored(WheelTheme.MutedText, $"{fr.Name}{worldBadge}");
 
                     float rightX = ImGui.GetContentRegionAvail().X + ImGui.GetCursorPosX() - 86f;
                     if (rightX > ImGui.GetCursorPosX() + 6f)
@@ -936,6 +937,8 @@ public sealed class SettingsWindow
                         ContentId = f.ContentId,
                         Name = f.Name,
                         Label = sp > 0 ? f.Name[..sp] : f.Name,
+                        HomeWorldId = f.HomeWorldId,
+                        HomeWorldName = f.HomeWorldName,
                     });
                     _saveConfig();
                 }

@@ -50,6 +50,8 @@ public sealed class TeleportRegionGroup
     public bool IsHomeAndFavs { get; init; }
     public bool IsFriendsGroup { get; init; }
     public bool IsFriendEstateDetail { get; init; }
+    public bool IsMuted { get; init; }
+    public string MutedReason { get; init; } = string.Empty;
     public AtlasFriendEntry? FriendOwner { get; init; }
     public List<AetheryteSnapshot> Aetherytes { get; init; } = [];
     public List<AtlasFriendEntry> Friends { get; init; } = [];
@@ -63,7 +65,9 @@ public readonly record struct FriendSnapshot(
     ulong ContentId,
     string Name,
     string FcTag,
-    bool IsOtherServer);
+    bool IsOtherServer,
+    uint HomeWorldId = 0,
+    string HomeWorldName = "");
 
 /// <summary>
 /// Safe wrapper around FFXIV native UI & game services:
@@ -82,6 +86,7 @@ public sealed class GameBridge
 
     private readonly IDalamudPluginInterface _pluginInterface;
     private readonly IClientState _clientState;
+    private readonly IPlayerState _playerState;
     private readonly ICondition _condition;
     private readonly IAetheryteList _aetheryteList;
     private readonly IDataManager _dataManager;
@@ -99,6 +104,7 @@ public sealed class GameBridge
     public GameBridge(
         IDalamudPluginInterface pluginInterface,
         IClientState clientState,
+        IPlayerState playerState,
         ICondition condition,
         IAetheryteList aetheryteList,
         IDataManager dataManager,
@@ -108,12 +114,118 @@ public sealed class GameBridge
     {
         _pluginInterface = pluginInterface;
         _clientState = clientState;
+        _playerState = playerState;
         _condition = condition;
         _aetheryteList = aetheryteList;
         _dataManager = dataManager;
         _framework = framework;
         _chatGui = chatGui;
         _log = log;
+    }
+
+    public uint GetCurrentWorldId()
+    {
+        if (!_clientState.IsLoggedIn)
+            return 0;
+        return _playerState.CurrentWorld.RowId;
+    }
+
+    public string GetWorldName(uint worldId)
+    {
+        if (worldId == 0)
+            return string.Empty;
+        try
+        {
+            var sheet = _dataManager.GetExcelSheet<World>();
+            if (sheet != null && sheet.TryGetRow(worldId, out var row))
+                return row.Name.ExtractText();
+        }
+        catch { }
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// Returns true if the friend's estate can be teleported to from the player's current world/region.
+    /// Uses live InfoProxyFriendList (IsOtherServer / HomeWorld) with cached HomeWorldId fallback for DC Travel.
+    /// </summary>
+    public bool IsFriendAvailableOnCurrentWorld(AtlasFriendEntry friend, out string mutedReason)
+    {
+        mutedReason = string.Empty;
+        if (!_clientState.IsLoggedIn)
+            return true;
+
+        uint currentWorldId = GetCurrentWorldId();
+        bool foundInProxy = false;
+        bool isOtherServer = false;
+        uint proxyHomeWorld = 0;
+
+        try
+        {
+            LookupFriendServerUnsafe(friend.ContentId, out foundInProxy, out isOtherServer, out proxyHomeWorld);
+        }
+        catch { }
+
+        if (proxyHomeWorld > 0 && friend.HomeWorldId != proxyHomeWorld)
+        {
+            friend.HomeWorldId = proxyHomeWorld;
+            string wn = GetWorldName(proxyHomeWorld);
+            if (!string.IsNullOrWhiteSpace(wn))
+                friend.HomeWorldName = wn;
+        }
+        else if (friend.HomeWorldId > 0 && string.IsNullOrWhiteSpace(friend.HomeWorldName))
+        {
+            string wn = GetWorldName(friend.HomeWorldId);
+            if (!string.IsNullOrWhiteSpace(wn))
+                friend.HomeWorldName = wn;
+        }
+
+        if (foundInProxy)
+        {
+            if (isOtherServer || (proxyHomeWorld > 0 && currentWorldId > 0 && proxyHomeWorld != currentWorldId))
+            {
+                mutedReason = !string.IsNullOrWhiteSpace(friend.HomeWorldName)
+                    ? $"{friend.HomeWorldName} · Other World"
+                    : "Other World";
+                return false;
+            }
+
+            return true;
+        }
+
+        // Fallback when DC/Region-traveling where friend may not be loaded in current proxy
+        if (friend.HomeWorldId > 0 && currentWorldId > 0 && friend.HomeWorldId != currentWorldId)
+        {
+            mutedReason = !string.IsNullOrWhiteSpace(friend.HomeWorldName)
+                ? $"{friend.HomeWorldName} · Other World"
+                : "Other World";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static unsafe void LookupFriendServerUnsafe(ulong contentId, out bool found, out bool isOtherServer, out uint homeWorldId)
+    {
+        found = false;
+        isOtherServer = false;
+        homeWorldId = 0;
+
+        var proxy = InfoProxyFriendList.Instance();
+        if (proxy == null)
+            return;
+
+        uint count = proxy->GetEntryCount();
+        for (uint i = 0; i < count; i++)
+        {
+            var entry = proxy->GetEntry(i);
+            if (entry != null && entry->ContentId == contentId)
+            {
+                found = true;
+                isOtherServer = entry->IsOtherServer;
+                homeWorldId = entry->HomeWorld;
+                return;
+            }
+        }
     }
 
     public static ulong MakeAetheryteKey(uint aetheryteId, byte subIndex)
@@ -639,7 +751,9 @@ public sealed class GameBridge
                 continue;
 
             string fcTag = entry->FCTagString;
-            _sortedFriends.Add(new FriendSnapshot(entry->ContentId, name, fcTag, entry->IsOtherServer));
+            uint homeWorld = entry->HomeWorld;
+            string homeWorldName = GetWorldName(homeWorld);
+            _sortedFriends.Add(new FriendSnapshot(entry->ContentId, name, fcTag, entry->IsOtherServer, homeWorld, homeWorldName));
         }
     }
 
