@@ -58,12 +58,19 @@ public sealed class WheelOverlay
 
         if (forcedPageIndex >= 0 && forcedPageIndex < config.Pages.Count)
             _currentPageIndex = forcedPageIndex;
-        else if (config.AutoSwitchGposePage && isGpose && config.GposePageIndex >= 0 && config.GposePageIndex < config.Pages.Count)
+        else if (config.AutoSwitchGposePage && isGpose && config.GposePageIndex >= 0 && config.GposePageIndex < config.Pages.Count && !config.Pages[config.GposePageIndex].DisableInGpose)
             _currentPageIndex = config.GposePageIndex;
-        else if (config.RememberLastPage && config.ActivePageIndex >= 0 && config.ActivePageIndex < config.Pages.Count)
+        else if (config.RememberLastPage && config.ActivePageIndex >= 0 && config.ActivePageIndex < config.Pages.Count && (!isGpose || !config.Pages[config.ActivePageIndex].DisableInGpose))
             _currentPageIndex = config.ActivePageIndex;
         else
             _currentPageIndex = 0;
+
+        if (isGpose && forcedPageIndex < 0 && _currentPageIndex < config.Pages.Count && config.Pages[_currentPageIndex].DisableInGpose)
+        {
+            int fallback = config.Pages.FindIndex(p => !p.DisableInGpose);
+            if (fallback >= 0)
+                _currentPageIndex = fallback;
+        }
 
         var vp = ImGui.GetMainViewport();
         var activePage = GetActivePage(config);
@@ -216,7 +223,7 @@ public sealed class WheelOverlay
         }
     }
 
-    public void Draw(WheelConfig config, bool reducedMotion, Action saveConfig)
+    public void Draw(WheelConfig config, bool reducedMotion, bool isGpose, Action saveConfig)
     {
         if (!_isOpen && _openAnim <= 0.001f)
             return;
@@ -252,7 +259,7 @@ public sealed class WheelOverlay
 
         if (page.IsTeleportAtlas)
         {
-            DrawTeleportAtlasOverlay(config, page, dt, reducedMotion, saveConfig);
+            DrawTeleportAtlasOverlay(config, page, dt, reducedMotion, isGpose, saveConfig);
             return;
         }
 
@@ -335,18 +342,18 @@ public sealed class WheelOverlay
 
             if (ImGui.Begin("##QuickWheelOverlayCapture", capFlags))
             {
-                // Scroll wheel to cycle pages
+                // Scroll wheel to cycle pages (skipping rings disabled in GPose)
                 if (config.AllowScrollPageSwitch && config.Pages.Count > 1)
                 {
                     float wheelDelta = io.MouseWheel;
                     if (wheelDelta > 0.1f)
                     {
-                        SwitchPage(config, _currentPageIndex - 1, playSound: true);
+                        SwitchPageStep(config, -1, isGpose, playSound: true);
                         saveConfig();
                     }
                     else if (wheelDelta < -0.1f)
                     {
-                        SwitchPage(config, _currentPageIndex + 1, playSound: true);
+                        SwitchPageStep(config, +1, isGpose, playSound: true);
                         saveConfig();
                     }
                 }
@@ -875,11 +882,30 @@ public sealed class WheelOverlay
         dl.PathStroke(col, ImDrawFlags.None, thickness);
     }
 
+    private void SwitchPageStep(WheelConfig config, int delta, bool isGpose, bool playSound)
+    {
+        int count = config.Pages.Count;
+        if (count <= 1)
+            return;
+
+        int next = _currentPageIndex;
+        for (int tries = 0; tries < count; tries++)
+        {
+            next = ((next + delta) % count + count) % count;
+            if (!isGpose || !config.Pages[next].DisableInGpose)
+            {
+                SwitchPage(config, next, playSound);
+                return;
+            }
+        }
+    }
+
     private void DrawTeleportAtlasOverlay(
         WheelConfig config,
         WheelPage page,
         float dt,
         bool reducedMotion,
+        bool isGpose,
         Action saveConfig)
     {
         var allRegions = _invoker.GameBridge.GetTeleportRegions(page.AtlasNewestFirst);
@@ -1026,7 +1052,7 @@ public sealed class WheelOverlay
                         }
                         else if (config.Pages.Count > 1)
                         {
-                            SwitchPage(config, _currentPageIndex - 1, playSound: true);
+                            SwitchPageStep(config, -1, isGpose, playSound: true);
                             saveConfig();
                             ImGui.End();
                             return;
@@ -1048,7 +1074,7 @@ public sealed class WheelOverlay
                         }
                         else if (config.Pages.Count > 1)
                         {
-                            SwitchPage(config, _currentPageIndex + 1, playSound: true);
+                            SwitchPageStep(config, +1, isGpose, playSound: true);
                             saveConfig();
                             ImGui.End();
                             return;

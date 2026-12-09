@@ -134,7 +134,7 @@ public sealed class Plugin : IDalamudPlugin
         bool isTextInput = ImGui.GetIO().WantTextInput ||
                            (_config.BlockWhenGameChatActive && _gameBridge.IsGameTextInputActive());
 
-        var hkResult = _hotkeys.PollTrigger(_config, gameHwnd, _overlay.IsOpen, allowOpen, isTextInput);
+        var hkResult = _hotkeys.PollTrigger(_config, gameHwnd, _overlay.IsOpen, allowOpen, isTextInput, isGpose);
         switch (hkResult.Event)
         {
             case HotkeyEvent.OpenWheel:
@@ -153,7 +153,7 @@ public sealed class Plugin : IDalamudPlugin
                 break;
         }
 
-        _overlay.Draw(_config, PluginInterface.UiBuilder.ShouldUseReducedMotion, SaveConfig);
+        _overlay.Draw(_config, PluginInterface.UiBuilder.ShouldUseReducedMotion, isGpose, SaveConfig);
         _settings.Draw(gameHwnd);
     }
 

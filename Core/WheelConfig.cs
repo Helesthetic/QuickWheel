@@ -117,6 +117,7 @@ public sealed class WheelPage
     public bool HotkeyCtrl { get; set; }
     public bool HotkeyAlt { get; set; }
     public bool HotkeyShift { get; set; }
+    public bool DisableInGpose { get; set; }
 }
 
 [Serializable]
@@ -451,6 +452,7 @@ public sealed class WheelConfig : IPluginConfiguration
                 HotkeyCtrl = p.HotkeyCtrl,
                 HotkeyAlt = p.HotkeyAlt,
                 HotkeyShift = p.HotkeyShift,
+                DisableInGpose = p.DisableInGpose,
                 Slots = p.Slots.Select(s => s.Clone()).ToList(),
             });
         }

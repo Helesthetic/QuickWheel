@@ -323,6 +323,14 @@ public sealed class SettingsWindow
                     _saveConfig();
                 }
             }
+
+            ImGui.SameLine(0f, 16f);
+            bool ringDisableGpose = page.DisableInGpose;
+            if (ImGui.Checkbox("Disable in GPose##ringDisGp", ref ringDisableGpose))
+            {
+                page.DisableInGpose = ringDisableGpose;
+                _saveConfig();
+            }
         }
 
         DrawRingNamePopups(page);
@@ -520,6 +528,7 @@ public sealed class SettingsWindow
             Name = name,
             IsTeleportAtlas = true,
             AtlasNewestFirst = true,
+            DisableInGpose = true,
         });
 
         _editPageIndex = _config.Pages.Count - 1;
@@ -1690,6 +1699,14 @@ public sealed class SettingsWindow
                         _saveConfig();
                     }
                 }
+            }
+
+            ImGui.SameLine(445f);
+            bool disGpose = p.DisableInGpose;
+            if (ImGui.Checkbox($"Disable in GPose##dis_gp_p_{i}", ref disGpose))
+            {
+                p.DisableInGpose = disGpose;
+                _saveConfig();
             }
         }
 
