@@ -146,6 +146,8 @@ public sealed class WheelConfig : IPluginConfiguration
     public bool AutoSwitchGposePage { get; set; } = true;
     public int GposePageIndex { get; set; } = 1;
     public bool DisableInCutscene { get; set; } = true;
+    public bool DisableInCombat { get; set; }
+    public bool DisableInDuty { get; set; }
     public bool CloseOnRightClick { get; set; } = true;
     public bool RememberLastPage { get; set; } = true;
     public bool EnableUiSounds { get; set; } = true;
@@ -417,6 +419,8 @@ public sealed class WheelConfig : IPluginConfiguration
         AutoSwitchGposePage = source.AutoSwitchGposePage;
         GposePageIndex = source.GposePageIndex;
         DisableInCutscene = source.DisableInCutscene;
+        DisableInCombat = source.DisableInCombat;
+        DisableInDuty = source.DisableInDuty;
         CloseOnRightClick = source.CloseOnRightClick;
         RememberLastPage = source.RememberLastPage;
         EnableUiSounds = source.EnableUiSounds;

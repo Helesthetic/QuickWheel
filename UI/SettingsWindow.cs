@@ -1782,6 +1782,20 @@ public sealed class SettingsWindow
             _saveConfig();
         }
 
+        bool disableCombat = _config.DisableInCombat;
+        if (ImGui.Checkbox("Disable hotkey during Combat", ref disableCombat))
+        {
+            _config.DisableInCombat = disableCombat;
+            _saveConfig();
+        }
+
+        bool disableDuty = _config.DisableInDuty;
+        if (ImGui.Checkbox("Disable hotkey inside Duty / Instances (GPose Explorer Mode still allowed)", ref disableDuty))
+        {
+            _config.DisableInDuty = disableDuty;
+            _saveConfig();
+        }
+
         bool autoGpose = _config.AutoSwitchGposePage;
         if (ImGui.Checkbox("Auto-select dedicated ring inside GPose", ref autoGpose))
         {

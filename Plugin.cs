@@ -126,7 +126,11 @@ public sealed class Plugin : IDalamudPlugin
                            Condition[ConditionFlag.OccupiedInCutSceneEvent] ||
                            Condition[ConditionFlag.WatchingCutscene]);
 
-        bool allowOpen = ClientState.IsLoggedIn && !inCutscene;
+        bool blockedByCombat = !isGpose && _config.DisableInCombat && Condition[ConditionFlag.InCombat];
+        bool blockedByDuty   = !isGpose && _config.DisableInDuty &&
+                               (Condition[ConditionFlag.BoundByDuty] || Condition[ConditionFlag.BoundByDuty56]);
+
+        bool allowOpen = ClientState.IsLoggedIn && !inCutscene && !blockedByCombat && !blockedByDuty;
         bool isTextInput = ImGui.GetIO().WantTextInput ||
                            (_config.BlockWhenGameChatActive && _gameBridge.IsGameTextInputActive());
 
