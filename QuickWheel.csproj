@@ -14,7 +14,9 @@
     <DebugSymbols>false</DebugSymbols>
     <AssemblyName>QuickWheel</AssemblyName>
     <AssemblyTitle>QuickWheel</AssemblyTitle>
-    <Version>1.2.0</Version>
+    <Authors>Helesthetic</Authors>
+    <Product>QuickWheel</Product>
+    <Version>1.3.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

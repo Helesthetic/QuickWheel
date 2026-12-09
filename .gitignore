@@ -2,6 +2,7 @@ obj/
 bin/
 lib/
 out/
+Releases/
 *.user
 *.suo
 .vs/
