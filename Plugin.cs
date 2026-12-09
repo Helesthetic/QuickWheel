@@ -20,6 +20,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static ICondition Condition { get; private set; } = null!;
     [PluginService] internal static IAetheryteList AetheryteList { get; private set; } = null!;
     [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
+    [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
     [PluginService] internal static ITextureProvider TextureProvider { get; private set; } = null!;
     [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
@@ -27,6 +28,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private readonly WheelConfig _config;
     private readonly GameBridge _gameBridge;
+    private readonly FriendEstateBridge _friendBridge;
     private readonly PluginInvoker _invoker;
     private readonly HotkeyController _hotkeys;
     private readonly WheelOverlay _overlay;
@@ -38,7 +40,8 @@ public sealed class Plugin : IDalamudPlugin
         _config.EnsureDefaults();
 
         _gameBridge = new GameBridge(PluginInterface, ClientState, Condition, AetheryteList, DataManager, Framework, ChatGui, Log);
-        _invoker = new PluginInvoker(PluginInterface, CommandManager, TextureProvider, ChatGui, Log, _gameBridge);
+        _friendBridge = new FriendEstateBridge(ClientState, Condition, GameGui, Framework, ChatGui, Log, SaveConfig);
+        _invoker = new PluginInvoker(PluginInterface, CommandManager, TextureProvider, ChatGui, Log, _gameBridge, _friendBridge);
         _hotkeys = new HotkeyController();
         _overlay = new WheelOverlay(_invoker, PluginInterface.UiBuilder.IconFontHandle);
         _settings = new SettingsWindow(
@@ -159,6 +162,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        _friendBridge.Dispose();
         PluginInterface.UiBuilder.Draw -= OnDraw;
         PluginInterface.UiBuilder.OpenMainUi -= OnOpenSettings;
         PluginInterface.UiBuilder.OpenConfigUi -= OnOpenSettings;

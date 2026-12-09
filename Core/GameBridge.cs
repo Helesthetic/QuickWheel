@@ -48,10 +48,14 @@ public sealed class TeleportRegionGroup
     public uint ExVersionId { get; init; }
     public bool IsHomeAndFavs { get; init; }
     public bool IsFriendsGroup { get; init; }
+    public bool IsFriendEstateDetail { get; init; }
+    public AtlasFriendEntry? FriendOwner { get; init; }
     public List<AetheryteSnapshot> Aetherytes { get; init; } = [];
     public List<AtlasFriendEntry> Friends { get; init; } = [];
 
-    public int ItemCount => IsFriendsGroup ? Friends.Count : Aetherytes.Count;
+    public int ItemCount => IsFriendEstateDetail
+        ? (FriendOwner != null && FriendOwner.CachedEstates.Count > 0 ? FriendOwner.CachedEstates.Count : 1)
+        : (IsFriendsGroup ? Friends.Count : Aetherytes.Count);
 }
 
 public readonly record struct FriendSnapshot(

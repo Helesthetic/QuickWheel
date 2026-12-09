@@ -223,9 +223,11 @@ public sealed class SettingsWindow
                 string hkTag = _config.Pages[i].HotkeyKeyCode > 0
                     ? $"  [{HotkeyController.FormatPageHotkey(_config.Pages[i])}]"
                     : string.Empty;
-                string countTag = _config.Pages[i].IsTeleportAtlas
-                    ? "Atlas"
-                    : _config.Pages[i].Slots.Count.ToString();
+                string countTag = _config.Pages[i].IsFriendAtlas
+                    ? "Friends"
+                    : (_config.Pages[i].IsTeleportAtlas
+                        ? "Atlas"
+                        : _config.Pages[i].Slots.Count.ToString());
                 if (ImGui.Selectable($"{_config.Pages[i].Name} ({countTag}){hkTag}##ring_{i}", sel))
                 {
                     _editPageIndex = i;
@@ -284,6 +286,15 @@ public sealed class SettingsWindow
             ImGui.SetTooltip("Buat ring Teleport 2-cincin (Inner Ring = Wilayah yang sudah terbuka, Outer Ring = daftar Aetheryte).");
 
         ImGui.SameLine();
+        if (ImGui.Button("+ Friend Atlas"))
+        {
+            CreateFriendAtlasRing();
+            _saveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Buat ring Friend Atlas 2-cincin (Inner Ring = Daftar Teman, Outer Ring = Apartments / Private Estate milik teman tersebut + auto-teleport).");
+
+        ImGui.SameLine();
         if (ImGui.Button("+ Quick TP Ring"))
         {
             CreateTeleportRingFromFavorites();
@@ -340,6 +351,12 @@ public sealed class SettingsWindow
 
         float availH = MathF.Max(260f, ImGui.GetContentRegionAvail().Y);
 
+        if (page.IsFriendAtlas)
+        {
+            DrawFriendAtlasEditor(page, availH);
+            return;
+        }
+
         if (page.IsTeleportAtlas)
         {
             DrawTeleportAtlasEditor(page, availH);
@@ -372,6 +389,231 @@ public sealed class SettingsWindow
             }
         }
         ImGui.EndChild();
+    }
+
+    private void DrawFriendAtlasEditor(WheelPage page, float availH)
+    {
+        int totalSubPages = WheelOverlay.BuildFriendAtlasVisiblePage(_config.AtlasFriends, ref _previewAtlasSubPage, _previewAtlasRegions);
+
+        if (_previewAtlasRegions.Count == 0)
+            _previewAtlasRegionIdx = -1;
+        else
+            _previewAtlasRegionIdx = Math.Clamp(_previewAtlasRegionIdx, 0, _previewAtlasRegions.Count - 1);
+
+        // Left Pane: Live 2-Ring Interactive Preview
+        ImGui.BeginChild("##FriendAtlasPreviewPane", new Vector2(310f, availH), true);
+        {
+            float previewH = 260f;
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            Vector2 boxSize = new(ImGui.GetContentRegionAvail().X, previewH);
+            Vector2 center = origin + boxSize * 0.5f;
+
+            ImGui.InvisibleButton("##FriendAtlasPreviewCanvas", boxSize);
+            bool hovered = ImGui.IsItemHovered();
+
+            var dl = ImGui.GetWindowDrawList();
+            dl.AddRectFilled(origin, origin + boxSize, WheelTheme.ToU32(0.045f, 0.052f, 0.072f, 0.72f), 6f);
+            dl.AddRect(origin, origin + boxSize, WheelTheme.ToU32(0.98f, 0.56f, 0.72f, 0.18f), 6f);
+
+            float previewOuter = MathF.Min(boxSize.X, boxSize.Y) * 0.45f;
+            if (hovered && _previewAtlasRegions.Count > 0)
+            {
+                float totalNominal = _config.OuterRadius + WheelOverlay.AtlasOuterRingGap + WheelOverlay.AtlasOuterRingWidth;
+                float ratio = previewOuter / MathF.Max(1f, totalNominal);
+                float midR = _config.OuterRadius * ratio;
+                float deadR = _config.InnerRadius * ratio * 0.88f;
+                float dist = (ImGui.GetMousePos() - center).Length();
+                if (dist >= deadR && dist <= midR + 6f)
+                {
+                    int hit = WheelOverlay.HitTestSlice(center, ImGui.GetMousePos(), deadR, _previewAtlasRegions.Count);
+                    if (hit >= 0)
+                        _previewAtlasRegionIdx = hit;
+                }
+            }
+
+            if (_previewAtlasRegions.Count > 0)
+            {
+                WheelOverlay.DrawTeleportAtlasVisual(
+                    dl,
+                    center,
+                    _config,
+                    page.Name,
+                    _previewAtlasRegions,
+                    _previewAtlasSubPage,
+                    totalSubPages,
+                    _previewAtlasRegionIdx,
+                    hoveredAethIdx: -1,
+                    innerHoverAnims: ReadOnlySpan<float>.Empty,
+                    outerHoverAnims: ReadOnlySpan<float>.Empty,
+                    ease: 1f,
+                    outerEase: 1f,
+                    invoker: _invoker,
+                    radiusOverride: previewOuter);
+            }
+            else
+            {
+                string msg = "Add friends to preview";
+                Vector2 sz = ImGui.CalcTextSize(msg);
+                dl.AddText(center - sz * 0.5f, WheelTheme.ToU32(WheelTheme.MutedText), msg);
+            }
+
+            dl.AddText(origin + new Vector2(8f, 6f), WheelTheme.ToU32(0.98f, 0.68f, 0.80f, 0.78f), "Hover friend to preview estates");
+
+            ImGui.Spacing();
+            if (totalSubPages > 1)
+            {
+                if (ImGui.Button("< Prev"))
+                    _previewAtlasSubPage = (_previewAtlasSubPage - 1 + totalSubPages) % totalSubPages;
+                ImGui.SameLine();
+                ImGui.TextColored(WheelTheme.MutedText, $"Page {_previewAtlasSubPage + 1} / {totalSubPages}");
+                ImGui.SameLine();
+                if (ImGui.Button("Next >"))
+                    _previewAtlasSubPage = (_previewAtlasSubPage + 1) % totalSubPages;
+            }
+        }
+        ImGui.EndChild();
+
+        ImGui.SameLine();
+
+        // Right Pane: Friend List + Scan Estates
+        ImGui.BeginChild("##FriendAtlasInfoPane", new Vector2(0f, availH), true);
+        {
+            ImGui.TextColored(new Vector4(0.98f, 0.56f, 0.72f, 1.00f), "Dedicated Friend Estate Atlas (2-Ring)");
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            ImGui.BulletText("Inner Ring: Pilih nama teman.");
+            ImGui.BulletText("Outer Ring: Langsung tampilkan Apartments / Private Estate + biaya Gil.");
+            ImGui.BulletText("Pilih di Outer Ring -> otomatis memilih baris & langsung cast Teleport.");
+            ImGui.Spacing();
+
+            ImGui.BeginDisabled(_config.AtlasFriends.Count >= 20);
+            if (ImGui.Button("+ Add Friend..."))
+            {
+                _friendSearch = string.Empty;
+                _invoker.GameBridge.GetFriends(requestIfEmpty: true);
+                ImGui.OpenPopup("##AtlasFriendPickerPopup");
+            }
+            ImGui.EndDisabled();
+
+            ImGui.SameLine();
+            ImGui.BeginDisabled(_config.AtlasFriends.Count == 0 || _invoker.FriendBridge.IsBusy);
+            if (ImGui.Button("Scan All Estates"))
+                _invoker.FriendBridge.ScanAllFriends(_config.AtlasFriends);
+            ImGui.EndDisabled();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Pindai daftar Apartments / Private Estate milik setiap teman di bawah secara otomatis agar langsung tampil di Outer Ring.");
+
+            if (!string.IsNullOrEmpty(_invoker.FriendBridge.StatusMessage))
+            {
+                ImGui.Spacing();
+                ImGui.TextColored(_config.AccentColor, _invoker.FriendBridge.StatusMessage);
+            }
+
+            DrawAtlasFriendPickerPopup();
+
+            ImGui.Spacing();
+            int switchGuard = _config.AtlasRegionSwitchDelayMs;
+            ImGui.SetNextItemWidth(200f);
+            if (ImGui.SliderInt("Anti-Swipe Guard##frGuard", ref switchGuard, 0, 450, "%d ms"))
+            {
+                _config.AtlasRegionSwitchDelayMs = switchGuard;
+                _saveConfig();
+            }
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            ImGui.BeginChild("##FriendAtlasEntries", new Vector2(0f, 0f), false);
+            if (_config.AtlasFriends.Count == 0)
+            {
+                ImGui.TextColored(WheelTheme.MutedText, "Belum ada teman. Klik '+ Add Friend...' lalu klik 'Scan All Estates'.");
+            }
+            else
+            {
+                int removeIdx = -1;
+                for (int i = 0; i < _config.AtlasFriends.Count; i++)
+                {
+                    var fr = _config.AtlasFriends[i];
+                    ImGui.PushID(i);
+
+                    string lbl = fr.Label;
+                    ImGui.SetNextItemWidth(135f);
+                    if (ImGui.InputText("##frAtlasLbl", ref lbl, 32))
+                    {
+                        fr.Label = lbl;
+                        _saveConfig();
+                    }
+                    ImGui.SameLine();
+                    ImGui.TextColored(WheelTheme.MutedText, fr.Name);
+
+                    float rightX = ImGui.GetContentRegionAvail().X + ImGui.GetCursorPosX() - 86f;
+                    if (rightX > ImGui.GetCursorPosX() + 6f)
+                        ImGui.SameLine(rightX);
+                    else
+                        ImGui.SameLine();
+
+                    ImGui.BeginDisabled(_invoker.FriendBridge.IsBusy);
+                    if (ImGui.SmallButton("Scan"))
+                        _invoker.FriendBridge.ScanSingleFriend(fr);
+                    ImGui.EndDisabled();
+
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton("X"))
+                        removeIdx = i;
+
+                    if (fr.CachedEstates.Count > 0)
+                    {
+                        foreach (var est in fr.CachedEstates)
+                        {
+                            ImGui.TextColored(WheelTheme.OnlineDot, $"   • {est.ShortLabel}");
+                            ImGui.SameLine();
+                            ImGui.TextColored(WheelTheme.GilYellow, $"({est.CostText})");
+                            if (!string.IsNullOrWhiteSpace(est.Address))
+                            {
+                                ImGui.SameLine();
+                                ImGui.TextColored(WheelTheme.MutedText, $"— {est.Address}");
+                            }
+                        }
+                    }
+                    else
+                    {
+                        ImGui.TextColored(WheelTheme.MutedText, "   (Belum di-scan — klik 'Scan' atau buka sekali dari wheel)");
+                    }
+
+                    ImGui.Spacing();
+                    ImGui.PopID();
+                }
+
+                if (removeIdx >= 0 && removeIdx < _config.AtlasFriends.Count)
+                {
+                    _config.AtlasFriends.RemoveAt(removeIdx);
+                    _saveConfig();
+                }
+            }
+            ImGui.EndChild();
+        }
+        ImGui.EndChild();
+    }
+
+    private void CreateFriendAtlasRing()
+    {
+        string name = _config.Pages.Any(p => string.Equals(p.Name, "Friend Atlas", StringComparison.OrdinalIgnoreCase))
+            ? $"Friend Atlas {_config.Pages.Count + 1}"
+            : "Friend Atlas";
+
+        _config.Pages.Add(new WheelPage
+        {
+            Name = name,
+            IsFriendAtlas = true,
+            DisableInGpose = true,
+        });
+
+        _editPageIndex = _config.Pages.Count - 1;
+        _editSlotIndex = 0;
+        _previewAtlasSubPage = 0;
+        _previewAtlasRegionIdx = 0;
     }
 
     private void DrawTeleportAtlasEditor(WheelPage page, float availH)
@@ -606,7 +848,7 @@ public sealed class SettingsWindow
                 if (alreadyAdded || f.IsOtherServer)
                     ImGui.PushStyleColor(ImGuiCol.Text, WheelTheme.MutedText);
 
-                ImGui.BeginDisabled(alreadyAdded || _config.AtlasFriends.Count >= 12);
+                ImGui.BeginDisabled(alreadyAdded || _config.AtlasFriends.Count >= 20);
                 if (ImGui.Selectable($"{row}##atlas_pick_fr_{f.ContentId}"))
                 {
                     int sp = f.Name.IndexOf(' ');

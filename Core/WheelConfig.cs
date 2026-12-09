@@ -95,17 +95,53 @@ public sealed class WheelSlot
 }
 
 [Serializable]
+public sealed class CachedFriendEstate
+{
+    public int RowIndex { get; set; }
+    public string EstateType { get; set; } = string.Empty;
+    public string Address { get; set; } = string.Empty;
+    public string District { get; set; } = string.Empty;
+    public uint GilCost { get; set; }
+
+    public string CostText => GilCost == 0 ? "Free" : $"{GilCost} Gil";
+
+    public string ShortLabel
+    {
+        get
+        {
+            string kind = EstateType.Contains("Apartment", StringComparison.OrdinalIgnoreCase)
+                ? "Apartment"
+                : (EstateType.Contains("Private", StringComparison.OrdinalIgnoreCase)
+                    ? "Private Estate"
+                    : (string.IsNullOrWhiteSpace(EstateType) ? "Estate" : EstateType));
+            return string.IsNullOrWhiteSpace(District) ? kind : $"{kind} · {District}";
+        }
+    }
+
+    public CachedFriendEstate Clone() => new()
+    {
+        RowIndex = RowIndex,
+        EstateType = EstateType,
+        Address = Address,
+        District = District,
+        GilCost = GilCost,
+    };
+}
+
+[Serializable]
 public sealed class AtlasFriendEntry
 {
     public ulong ContentId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Label { get; set; } = string.Empty;
+    public List<CachedFriendEstate> CachedEstates { get; set; } = [];
 
     public AtlasFriendEntry Clone() => new()
     {
         ContentId = ContentId,
         Name = Name,
         Label = Label,
+        CachedEstates = CachedEstates.Select(e => e.Clone()).ToList(),
     };
 }
 
@@ -121,6 +157,12 @@ public sealed class WheelPage
     /// Outer Ring = Aetherytes of the hovered/locked region.
     /// </summary>
     public bool IsTeleportAtlas { get; set; }
+
+    /// <summary>
+    /// When true, this ring renders a dedicated 2-ring Friend Estate Atlas:
+    /// Inner Ring = Curated Friends, Outer Ring = That friend's Estates (Apartments / Private Estate) with auto-select teleport.
+    /// </summary>
+    public bool IsFriendAtlas { get; set; }
 
     /// <summary>
     /// For Teleport Atlas rings: place newest unlocked expansion regions on Atlas Page 1.
@@ -322,6 +364,8 @@ public sealed class WheelConfig : IPluginConfiguration
 
         AtlasFriends ??= [];
         AtlasFriends.RemoveAll(f => f == null || f.ContentId == 0);
+        foreach (var f in AtlasFriends)
+            f.CachedEstates ??= [];
 
         if (ActivePageIndex < 0 || ActivePageIndex >= Pages.Count)
             ActivePageIndex = 0;
@@ -466,6 +510,7 @@ public sealed class WheelConfig : IPluginConfiguration
             {
                 Name = p.Name,
                 IsTeleportAtlas = p.IsTeleportAtlas,
+                IsFriendAtlas = p.IsFriendAtlas,
                 AtlasNewestFirst = p.AtlasNewestFirst,
                 HotkeyKeyCode = p.HotkeyKeyCode,
                 HotkeyCtrl = p.HotkeyCtrl,

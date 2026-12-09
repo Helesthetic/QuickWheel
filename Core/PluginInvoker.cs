@@ -24,6 +24,7 @@ public sealed class PluginInvoker
     private readonly IChatGui _chatGui;
     private readonly IPluginLog _log;
     private readonly GameBridge _gameBridge;
+    private readonly FriendEstateBridge _friendBridge;
 
     private readonly Dictionary<string, PluginSnapshot> _pluginCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<uint, ISharedImmediateTexture> _gameIconCache = [];
@@ -32,6 +33,7 @@ public sealed class PluginInvoker
     private DateTime _lastRefreshUtc = DateTime.MinValue;
 
     public GameBridge GameBridge => _gameBridge;
+    public FriendEstateBridge FriendBridge => _friendBridge;
 
     public PluginInvoker(
         IDalamudPluginInterface pluginInterface,
@@ -39,7 +41,8 @@ public sealed class PluginInvoker
         ITextureProvider textureProvider,
         IChatGui chatGui,
         IPluginLog log,
-        GameBridge gameBridge)
+        GameBridge gameBridge,
+        FriendEstateBridge friendBridge)
     {
         _pluginInterface = pluginInterface;
         _commandManager = commandManager;
@@ -47,6 +50,7 @@ public sealed class PluginInvoker
         _chatGui = chatGui;
         _log = log;
         _gameBridge = gameBridge;
+        _friendBridge = friendBridge;
         RefreshCache(force: true);
     }
 
