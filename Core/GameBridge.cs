@@ -24,6 +24,9 @@ public readonly record struct AetheryteSnapshot(
     byte SubIndex,
     string DisplayName,
     string ZoneName,
+    string RegionName,
+    uint RegionIconId,
+    uint ExVersionId,
     uint GilCost,
     bool IsFavourite,
     bool IsFree,
@@ -34,6 +37,15 @@ public readonly record struct AetheryteSnapshot(
     public bool IsHousing => HouseKind != AetheryteHouseKind.None;
     public string TargetKey => $"{AetheryteId}:{SubIndex}";
     public string CostText => GilCost == 0 ? "Free" : $"{GilCost} Gil";
+}
+
+public sealed class TeleportRegionGroup
+{
+    public string Name { get; init; } = string.Empty;
+    public uint IconId { get; init; }
+    public uint ExVersionId { get; init; }
+    public bool IsHomeAndFavs { get; init; }
+    public List<AetheryteSnapshot> Aetherytes { get; init; } = [];
 }
 
 /// <summary>
@@ -62,6 +74,8 @@ public sealed class GameBridge
 
     private readonly Dictionary<ulong, AetheryteSnapshot> _aetheryteMap = [];
     private readonly List<AetheryteSnapshot> _sortedAetherytes = [];
+    private readonly List<TeleportRegionGroup> _regionsOldestFirst = [];
+    private readonly List<TeleportRegionGroup> _regionsNewestFirst = [];
     private DateTime _lastAetheryteRefreshUtc = DateTime.MinValue;
 
     public GameBridge(
@@ -122,6 +136,8 @@ public sealed class GameBridge
         _lastAetheryteRefreshUtc = now;
         _aetheryteMap.Clear();
         _sortedAetherytes.Clear();
+        _regionsOldestFirst.Clear();
+        _regionsNewestFirst.Clear();
 
         if (!_clientState.IsLoggedIn)
             return;
@@ -150,11 +166,93 @@ public sealed class GameBridge
 
                 return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
             });
+
+            BuildRegionGroups();
         }
         catch (Exception ex)
         {
             _log.Warning(ex, "QuickWheel: Failed to enumerate unlocked Aetherytes.");
         }
+    }
+
+    private void BuildRegionGroups()
+    {
+        var homeAndFavs = new TeleportRegionGroup
+        {
+            Name = "Home & Favs",
+            IconId = 111u,
+            ExVersionId = 999u,
+            IsHomeAndFavs = true,
+        };
+
+        var regionDict = new Dictionary<string, TeleportRegionGroup>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var a in _sortedAetherytes)
+        {
+            if (a.IsHousing || a.IsFavourite || a.IsFree || a.GilCost == 0)
+            {
+                if (homeAndFavs.Aetherytes.Count < 16)
+                    homeAndFavs.Aetherytes.Add(a);
+            }
+
+            if (a.IsHousing)
+                continue;
+
+            string rName = string.IsNullOrWhiteSpace(a.RegionName) ? "Other" : a.RegionName;
+            if (!regionDict.TryGetValue(rName, out var grp))
+            {
+                grp = new TeleportRegionGroup
+                {
+                    Name = rName,
+                    IconId = a.RegionIconId > 0 ? a.RegionIconId : 111u,
+                    ExVersionId = a.ExVersionId,
+                    IsHomeAndFavs = false,
+                };
+                regionDict[rName] = grp;
+            }
+            if (grp.Aetherytes.Count < 16)
+                grp.Aetherytes.Add(a);
+        }
+
+        // Sort Aetherytes inside each region alphabetically (favorites first)
+        foreach (var grp in regionDict.Values)
+        {
+            grp.Aetherytes.Sort((a, b) =>
+            {
+                int favCmp = b.IsFavourite.CompareTo(a.IsFavourite);
+                if (favCmp != 0) return favCmp;
+                return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        var rawRegions = regionDict.Values.ToList();
+
+        // Oldest expansion first (ARR -> DT)
+        var oldest = rawRegions
+            .OrderBy(r => r.ExVersionId)
+            .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // Newest expansion first (DT -> EW -> ShB -> SB -> HW -> ARR)
+        var newest = rawRegions
+            .OrderByDescending(r => r.ExVersionId)
+            .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (homeAndFavs.Aetherytes.Count > 0)
+        {
+            _regionsOldestFirst.Add(homeAndFavs);
+            _regionsNewestFirst.Add(homeAndFavs);
+        }
+
+        _regionsOldestFirst.AddRange(oldest);
+        _regionsNewestFirst.AddRange(newest);
+    }
+
+    public IReadOnlyList<TeleportRegionGroup> GetTeleportRegions(bool newestFirst, bool forceRefresh = false)
+    {
+        RefreshAetherytes(forceRefresh);
+        return newestFirst ? _regionsNewestFirst : _regionsOldestFirst;
     }
 
     private static int GetHouseSortPriority(AetheryteHouseKind kind) => kind switch
@@ -297,20 +395,37 @@ public sealed class GameBridge
         string placeName = string.Empty;
         string zoneName = string.Empty;
         string districtName = string.Empty;
+        string regionName = string.Empty;
+        uint regionIconId = 0;
+        uint exVersionId = 0;
 
         if (aethSheet != null && aethSheet.TryGetRow(aetheryteId, out var aethRow))
         {
             placeName = aethRow.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
             var aethTerr = aethRow.Territory.ValueNullable;
-            districtName = aethTerr?.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
-            zoneName = aethTerr?.PlaceNameZone.ValueNullable?.Name.ExtractText() ?? string.Empty;
+            if (aethTerr.HasValue)
+            {
+                districtName = aethTerr.Value.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
+                zoneName = aethTerr.Value.PlaceNameZone.ValueNullable?.Name.ExtractText() ?? string.Empty;
+                regionName = aethTerr.Value.PlaceNameRegion.ValueNullable?.Name.ExtractText() ?? string.Empty;
+                if (aethTerr.Value.PlaceNameRegionIcon > 0)
+                    regionIconId = (uint)aethTerr.Value.PlaceNameRegionIcon;
+                exVersionId = aethTerr.Value.ExVersion.RowId;
+            }
         }
 
-        if (string.IsNullOrWhiteSpace(districtName) && territoryId > 0 && terrSheet != null && terrSheet.TryGetRow(territoryId, out var terrRow))
+        if (territoryId > 0 && terrSheet != null && terrSheet.TryGetRow(territoryId, out var terrRow))
         {
-            districtName = terrRow.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(districtName))
+                districtName = terrRow.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(zoneName))
                 zoneName = terrRow.PlaceNameZone.ValueNullable?.Name.ExtractText() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(regionName))
+                regionName = terrRow.PlaceNameRegion.ValueNullable?.Name.ExtractText() ?? string.Empty;
+            if (regionIconId == 0 && terrRow.PlaceNameRegionIcon > 0)
+                regionIconId = (uint)terrRow.PlaceNameRegionIcon;
+            if (exVersionId == 0 && terrRow.ExVersion.RowId > 0)
+                exVersionId = terrRow.ExVersion.RowId;
         }
 
         if (string.IsNullOrWhiteSpace(districtName))
@@ -342,6 +457,9 @@ public sealed class GameBridge
             subIndex,
             displayName,
             zoneName,
+            regionName,
+            regionIconId,
+            exVersionId,
             gilCost,
             isFavourite,
             isFree,

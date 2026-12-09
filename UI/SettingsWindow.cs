@@ -25,6 +25,9 @@ public sealed class SettingsWindow
     private string _importExportStatus = string.Empty;
     private bool _importExportError;
     private readonly float[] _previewHoverAnims = new float[16];
+    private readonly List<TeleportRegionGroup> _previewAtlasRegions = [];
+    private int _previewAtlasSubPage;
+    private int _previewAtlasRegionIdx;
 
     public bool IsOpen { get; set; }
 
@@ -219,10 +222,15 @@ public sealed class SettingsWindow
                 string hkTag = _config.Pages[i].HotkeyKeyCode > 0
                     ? $"  [{HotkeyController.FormatPageHotkey(_config.Pages[i])}]"
                     : string.Empty;
-                if (ImGui.Selectable($"{_config.Pages[i].Name} ({_config.Pages[i].Slots.Count}){hkTag}##ring_{i}", sel))
+                string countTag = _config.Pages[i].IsTeleportAtlas
+                    ? "Atlas"
+                    : _config.Pages[i].Slots.Count.ToString();
+                if (ImGui.Selectable($"{_config.Pages[i].Name} ({countTag}){hkTag}##ring_{i}", sel))
                 {
                     _editPageIndex = i;
                     _editSlotIndex = 0;
+                    _previewAtlasSubPage = 0;
+                    _previewAtlasRegionIdx = 0;
                 }
                 if (sel) ImGui.SetItemDefaultFocus();
             }
@@ -266,13 +274,22 @@ public sealed class SettingsWindow
             ImGui.SetTooltip("Isi ring ini otomatis dengan hingga 8 plugin Dalamud yang sedang aktif & memiliki UI.");
 
         ImGui.SameLine();
-        if (ImGui.Button("+ Teleport Ring"))
+        if (ImGui.Button("+ Teleport Atlas"))
+        {
+            CreateTeleportAtlasRing();
+            _saveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Buat ring Teleport 2-cincin (Inner Ring = Wilayah seperti Yok Tural/La Noscea, Outer Ring = daftar Aetheryte).");
+
+        ImGui.SameLine();
+        if (ImGui.Button("+ Quick TP Ring"))
         {
             CreateTeleportRingFromFavorites();
             _saveConfig();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Buat ring Teleport baru otomatis dari House/Apartment & Favorite Aetheryte karakter ini.");
+            ImGui.SetTooltip("Buat ring Teleport 1-cincin cepat dari House/Apartment & Favorite Aetheryte karakter ini.");
 
         // Per-Ring Dedicated Hotkey Strip
         ImGui.AlignTextToFramePadding();
@@ -314,6 +331,12 @@ public sealed class SettingsWindow
 
         float availH = MathF.Max(260f, ImGui.GetContentRegionAvail().Y);
 
+        if (page.IsTeleportAtlas)
+        {
+            DrawTeleportAtlasEditor(page, availH);
+            return;
+        }
+
         // Left Pane: Interactive Preview + Slot List
         ImGui.BeginChild("##WheelLeftPane", new Vector2(286f, availH), true);
         {
@@ -340,6 +363,158 @@ public sealed class SettingsWindow
             }
         }
         ImGui.EndChild();
+    }
+
+    private void DrawTeleportAtlasEditor(WheelPage page, float availH)
+    {
+        var allRegions = _invoker.GameBridge.GetTeleportRegions(page.AtlasNewestFirst);
+        int totalSubPages = WheelOverlay.BuildAtlasVisiblePage(allRegions, ref _previewAtlasSubPage, _previewAtlasRegions);
+
+        if (_previewAtlasRegions.Count == 0)
+            _previewAtlasRegionIdx = -1;
+        else
+            _previewAtlasRegionIdx = Math.Clamp(_previewAtlasRegionIdx, 0, _previewAtlasRegions.Count - 1);
+
+        // Left Pane: Live 2-Ring Interactive Preview
+        ImGui.BeginChild("##AtlasPreviewPane", new Vector2(310f, availH), true);
+        {
+            float previewH = 260f;
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            Vector2 boxSize = new(ImGui.GetContentRegionAvail().X, previewH);
+            Vector2 center = origin + boxSize * 0.5f;
+
+            ImGui.InvisibleButton("##AtlasPreviewCanvas", boxSize);
+            bool hovered = ImGui.IsItemHovered();
+
+            var dl = ImGui.GetWindowDrawList();
+            dl.AddRectFilled(origin, origin + boxSize, WheelTheme.ToU32(0.045f, 0.052f, 0.072f, 0.72f), 6f);
+            dl.AddRect(origin, origin + boxSize, WheelTheme.ToU32(0.60f, 0.85f, 1.00f, 0.14f), 6f);
+
+            float previewOuter = MathF.Min(boxSize.X, boxSize.Y) * 0.45f;
+            if (hovered && _previewAtlasRegions.Count > 0)
+            {
+                float totalNominal = _config.OuterRadius + WheelOverlay.AtlasOuterRingGap + WheelOverlay.AtlasOuterRingWidth;
+                float ratio = previewOuter / MathF.Max(1f, totalNominal);
+                float midR = _config.OuterRadius * ratio;
+                float deadR = _config.InnerRadius * ratio * 0.88f;
+                float dist = (ImGui.GetMousePos() - center).Length();
+                if (dist >= deadR && dist <= midR + 6f)
+                {
+                    int hit = WheelOverlay.HitTestSlice(center, ImGui.GetMousePos(), deadR, _previewAtlasRegions.Count);
+                    if (hit >= 0)
+                        _previewAtlasRegionIdx = hit;
+                }
+            }
+
+            if (_previewAtlasRegions.Count > 0)
+            {
+                WheelOverlay.DrawTeleportAtlasVisual(
+                    dl,
+                    center,
+                    _config,
+                    page.Name,
+                    _previewAtlasRegions,
+                    _previewAtlasSubPage,
+                    totalSubPages,
+                    _previewAtlasRegionIdx,
+                    hoveredAethIdx: -1,
+                    innerHoverAnims: ReadOnlySpan<float>.Empty,
+                    outerHoverAnims: ReadOnlySpan<float>.Empty,
+                    ease: 1f,
+                    outerEase: 1f,
+                    invoker: _invoker,
+                    radiusOverride: previewOuter);
+            }
+            else
+            {
+                string msg = "Login to preview regions";
+                Vector2 sz = ImGui.CalcTextSize(msg);
+                dl.AddText(center - sz * 0.5f, WheelTheme.ToU32(WheelTheme.MutedText), msg);
+            }
+
+            dl.AddText(origin + new Vector2(8f, 6f), WheelTheme.ToU32(0.65f, 0.80f, 0.96f, 0.72f), "Hover inner ring to preview");
+
+            ImGui.Spacing();
+            if (totalSubPages > 1)
+            {
+                if (ImGui.Button("< Prev Page"))
+                    _previewAtlasSubPage = (_previewAtlasSubPage - 1 + totalSubPages) % totalSubPages;
+                ImGui.SameLine();
+                ImGui.TextColored(WheelTheme.MutedText, $"Page {_previewAtlasSubPage + 1} / {totalSubPages}");
+                ImGui.SameLine();
+                if (ImGui.Button("Next Page >"))
+                    _previewAtlasSubPage = (_previewAtlasSubPage + 1) % totalSubPages;
+            }
+        }
+        ImGui.EndChild();
+
+        ImGui.SameLine();
+
+        // Right Pane: Atlas Controls & Detected Regions List
+        ImGui.BeginChild("##AtlasInfoPane", new Vector2(0f, availH), true);
+        {
+            ImGui.TextColored(_config.AccentColor, "Concentric 2-Ring Teleport Atlas");
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            ImGui.TextWrapped("Ring ini terisi otomatis berdasarkan seluruh Wilayah & Aetheryte yang terbuka pada karakter Anda:");
+            ImGui.BulletText("Inner Ring: Pilih Wilayah (Home & Favs, Yok Tural, Xak Tural, La Noscea, dll.)");
+            ImGui.BulletText("Outer Ring: Otomatis mekar menampilkan daftar Aetheryte di wilayah tersebut.");
+            ImGui.BulletText("Scroll Mouse: Berpindah halaman wilayah jika karakter memiliki > 10 wilayah.");
+            ImGui.Spacing();
+
+            bool newestFirst = page.AtlasNewestFirst;
+            if (ImGui.Checkbox("Urutkan ekspansi terbaru lebih dulu (Dawntrail / Endwalker di Halaman 1)", ref newestFirst))
+            {
+                page.AtlasNewestFirst = newestFirst;
+                _previewAtlasSubPage = 0;
+                _saveConfig();
+            }
+
+            ImGui.Spacing();
+            if (ImGui.Button("Refresh Aetheryte List"))
+                _invoker.GameBridge.RefreshAetherytes(force: true);
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+            ImGui.TextColored(WheelTheme.MutedText, $"Detected Regions ({allRegions.Count}):");
+
+            ImGui.BeginChild("##AtlasRegionList", new Vector2(0f, 0f), false);
+            for (int i = 0; i < allRegions.Count; i++)
+            {
+                var r = allRegions[i];
+                string prefix = r.IsHomeAndFavs ? "[★]" : " · ";
+                if (ImGui.TreeNode($"{prefix} {r.Name} ({r.Aetherytes.Count})##reg_tree_{i}"))
+                {
+                    foreach (var a in r.Aetherytes)
+                        ImGui.TextColored(WheelTheme.MutedText, $"  - {a.DisplayName}  ({a.CostText})");
+                    ImGui.TreePop();
+                }
+            }
+            ImGui.EndChild();
+        }
+        ImGui.EndChild();
+    }
+
+    private void CreateTeleportAtlasRing()
+    {
+        _invoker.GameBridge.RefreshAetherytes(force: true);
+        string name = _config.Pages.Any(p => string.Equals(p.Name, "Teleport Atlas", StringComparison.OrdinalIgnoreCase))
+            ? $"Teleport Atlas {_config.Pages.Count + 1}"
+            : "Teleport Atlas";
+
+        _config.Pages.Add(new WheelPage
+        {
+            Name = name,
+            IsTeleportAtlas = true,
+            AtlasNewestFirst = true,
+        });
+
+        _editPageIndex = _config.Pages.Count - 1;
+        _editSlotIndex = 0;
+        _previewAtlasSubPage = 0;
+        _previewAtlasRegionIdx = 0;
     }
 
     private void DrawInteractivePreview(WheelPage page)

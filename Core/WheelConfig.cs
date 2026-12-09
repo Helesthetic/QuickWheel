@@ -99,6 +99,18 @@ public sealed class WheelPage
     public string Name { get; set; } = "Default";
     public List<WheelSlot> Slots { get; set; } = [];
 
+    /// <summary>
+    /// When true, this ring dynamically renders a 2-ring Concentric Teleport Atlas:
+    /// Inner Ring = FFXIV Regions (Home & Favs, Yok Tural, Xak Tural, La Noscea, etc.),
+    /// Outer Ring = Aetherytes of the hovered/locked region.
+    /// </summary>
+    public bool IsTeleportAtlas { get; set; }
+
+    /// <summary>
+    /// For Teleport Atlas rings: place newest expansions (Dawntrail / Endwalker) on Atlas Page 1.
+    /// </summary>
+    public bool AtlasNewestFirst { get; set; } = true;
+
     // Optional dedicated per-ring trigger hotkey (0 = none)
     public int HotkeyKeyCode { get; set; }
     public bool HotkeyCtrl { get; set; }
@@ -425,6 +437,8 @@ public sealed class WheelConfig : IPluginConfiguration
             Pages.Add(new WheelPage
             {
                 Name = p.Name,
+                IsTeleportAtlas = p.IsTeleportAtlas,
+                AtlasNewestFirst = p.AtlasNewestFirst,
                 HotkeyKeyCode = p.HotkeyKeyCode,
                 HotkeyCtrl = p.HotkeyCtrl,
                 HotkeyAlt = p.HotkeyAlt,
