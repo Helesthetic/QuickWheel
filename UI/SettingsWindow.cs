@@ -2852,7 +2852,6 @@ public sealed class SettingsWindow
 
     private void DrawCollectiblePickerPopup(WheelSlot slot)
     {
-        ImGui.SetNextWindowSize(new Vector2(460f, 430f), ImGuiCond.Appearing);
         if (!ImGui.BeginPopup("##CollectibleVisualPicker"))
             return;
 
@@ -2866,17 +2865,17 @@ public sealed class SettingsWindow
         };
 
         ImGui.TextColored(_config.AccentColor, kindTitle);
-        ImGui.SameLine(ImGui.GetContentRegionAvail().X - 115f);
+        ImGui.SameLine(315f);
         ImGui.Checkbox("Unlocked only", ref _collectibleUnlockedOnly);
         ImGui.Separator();
 
-        ImGui.SetNextItemWidth(-1f);
+        ImGui.SetNextItemWidth(430f);
         ImGui.InputTextWithHint("##colSearch", "Search by name or command...", ref _collectibleSearch, 64);
         ImGui.Spacing();
 
         var items = _invoker.GameBridge.GetCollectibles(_collectiblePickerKind, _collectibleUnlockedOnly);
 
-        ImGui.BeginChild("##colScroll", new Vector2(0f, -34f), true);
+        ImGui.BeginChild("##colScroll", new Vector2(430f, 320f), true);
         if (items.Count == 0)
         {
             ImGui.TextColored(WheelTheme.MutedText, "No unlocked items found (or character is not logged in).");
