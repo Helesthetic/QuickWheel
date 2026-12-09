@@ -274,7 +274,7 @@ public sealed class SettingsWindow
             _saveConfig();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Isi ring ini otomatis dengan hingga 8 plugin Dalamud yang sedang aktif & memiliki UI.");
+            ImGui.SetTooltip("Auto-populate this ring with up to 8 currently loaded Dalamud plugins that have a UI.");
 
         ImGui.SameLine();
         if (ImGui.Button("+ Teleport Atlas"))
@@ -283,7 +283,7 @@ public sealed class SettingsWindow
             _saveConfig();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Buat ring Teleport 2-cincin (Inner Ring = Wilayah yang sudah terbuka, Outer Ring = daftar Aetheryte).");
+            ImGui.SetTooltip("Create a 2-ring Teleport Atlas (Inner Ring = Unlocked Regions, Outer Ring = Aetherytes).");
 
         ImGui.SameLine();
         if (ImGui.Button("+ Friend Atlas"))
@@ -292,7 +292,7 @@ public sealed class SettingsWindow
             _saveConfig();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Buat ring Friend Atlas 2-cincin (Inner Ring = Daftar Teman, Outer Ring = Apartments / Private Estate milik teman tersebut + auto-teleport).");
+            ImGui.SetTooltip("Create a 2-ring Friend Estate Atlas (Inner Ring = Friends, Outer Ring = Apartments / Private Estates + auto-teleport).");
 
         ImGui.SameLine();
         if (ImGui.Button("+ Quick TP Ring"))
@@ -301,7 +301,7 @@ public sealed class SettingsWindow
             _saveConfig();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Buat ring Teleport 1-cincin cepat dari House/Apartment & Favorite Aetheryte karakter ini.");
+            ImGui.SetTooltip("Create a single-ring Teleport menu from this character's Houses, Apartments, and Favorite Aetherytes.");
 
         // Per-Ring Dedicated Hotkey Strip
         ImGui.AlignTextToFramePadding();
@@ -380,7 +380,7 @@ public sealed class SettingsWindow
         {
             if (page.Slots.Count == 0)
             {
-                ImGui.TextColored(WheelTheme.MutedText, "Ring ini belum memiliki slot. Klik '+ Add' di sebelah kiri.");
+                ImGui.TextColored(WheelTheme.MutedText, "This ring has no slots yet. Click '+ Add' on the left to add one.");
             }
             else
             {
@@ -482,9 +482,9 @@ public sealed class SettingsWindow
             ImGui.Separator();
             ImGui.Spacing();
 
-            ImGui.BulletText("Inner Ring: Pilih nama teman.");
-            ImGui.BulletText("Outer Ring: Langsung tampilkan Apartments / Private Estate + biaya Gil.");
-            ImGui.BulletText("Pilih di Outer Ring -> otomatis memilih baris & langsung cast Teleport.");
+            ImGui.BulletText("Inner Ring: Select a friend.");
+            ImGui.BulletText("Outer Ring: Shows their Apartments / Private Estate and Gil cost.");
+            ImGui.BulletText("Select in Outer Ring -> automatically selects the row & starts casting Teleport.");
             ImGui.Spacing();
 
             ImGui.BeginDisabled(_config.AtlasFriends.Count >= 20);
@@ -502,7 +502,7 @@ public sealed class SettingsWindow
                 _invoker.FriendBridge.ScanAllFriends(_config.AtlasFriends);
             ImGui.EndDisabled();
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Pindai daftar Apartments / Private Estate milik setiap teman di bawah secara otomatis agar langsung tampil di Outer Ring.");
+                ImGui.SetTooltip("Automatically scan each friend's Apartments / Private Estate list so they appear instantly in the Outer Ring.");
 
             if (!string.IsNullOrEmpty(_invoker.FriendBridge.StatusMessage))
             {
@@ -528,7 +528,7 @@ public sealed class SettingsWindow
             ImGui.BeginChild("##FriendAtlasEntries", new Vector2(0f, 0f), false);
             if (_config.AtlasFriends.Count == 0)
             {
-                ImGui.TextColored(WheelTheme.MutedText, "Belum ada teman. Klik '+ Add Friend...' lalu klik 'Scan All Estates'.");
+                ImGui.TextColored(WheelTheme.MutedText, "No friends added yet. Click '+ Add Friend...', then click 'Scan All Estates'.");
             }
             else
             {
@@ -579,7 +579,7 @@ public sealed class SettingsWindow
                     }
                     else
                     {
-                        ImGui.TextColored(WheelTheme.MutedText, "   (Belum di-scan — klik 'Scan' atau buka sekali dari wheel)");
+                        ImGui.TextColored(WheelTheme.MutedText, "   (Not scanned yet — click 'Scan' or open once from the wheel)");
                     }
 
                     ImGui.Spacing();
@@ -708,14 +708,14 @@ public sealed class SettingsWindow
             ImGui.Separator();
             ImGui.Spacing();
 
-            ImGui.TextWrapped("Ring ini terisi otomatis berdasarkan seluruh Wilayah & Aetheryte yang terbuka pada karakter Anda:");
-            ImGui.BulletText("Inner Ring: Pilih Wilayah yang sudah terbuka (Home & Favs, La Noscea, Black Shroud, Thanalan, dll.)");
-            ImGui.BulletText("Outer Ring: Otomatis mekar menampilkan daftar Aetheryte di wilayah tersebut.");
-            ImGui.BulletText("Scroll Mouse: Berpindah halaman wilayah jika karakter memiliki > 10 wilayah.");
+            ImGui.TextWrapped("This ring is populated automatically from your character's unlocked Regions & Aetherytes:");
+            ImGui.BulletText("Inner Ring: Choose an unlocked Region (Home & Favs, La Noscea, Black Shroud, Thanalan, etc.)");
+            ImGui.BulletText("Outer Ring: Dynamically expands with all unlocked Aetherytes in that region.");
+            ImGui.BulletText("Mouse Scroll: Cycle region pages when more than 10 regions are unlocked.");
             ImGui.Spacing();
 
             bool newestFirst = page.AtlasNewestFirst;
-            if (ImGui.Checkbox("Urutkan wilayah ekspansi terbaru di Halaman 1", ref newestFirst))
+            if (ImGui.Checkbox("Show newest unlocked expansion regions on Page 1", ref newestFirst))
             {
                 page.AtlasNewestFirst = newestFirst;
                 _previewAtlasSubPage = 0;
@@ -730,7 +730,7 @@ public sealed class SettingsWindow
                 _saveConfig();
             }
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Jeda tahan sebelum ganti wilayah saat Outer Ring sudah terbuka, agar sapuan mouse cepat ke sisi lain tidak tak sengaja pindah wilayah. (0 ms = instan, klik kiri = pindah langsung)");
+                ImGui.SetTooltip("Dwell time required to switch regions while the Outer Ring is already open, preventing fast cross-ring swipes from accidentally switching regions. (0 ms = instant, Left-Click = switch immediately)");
 
             ImGui.Spacing();
             if (ImGui.Button("Refresh Aetheryte List"))
@@ -756,7 +756,7 @@ public sealed class SettingsWindow
 
             if (_config.AtlasFriends.Count == 0)
             {
-                ImGui.TextColored(WheelTheme.MutedText, "Belum ada teman ditambahkan. Klik '+ Add Friend...' agar sektor 'Friends' muncul di Inner Ring Atlas.");
+                ImGui.TextColored(WheelTheme.MutedText, "No friends added yet. Click '+ Add Friend...' to display the 'Friends' sector in the Atlas Inner Ring.");
             }
             else
             {
@@ -821,14 +821,14 @@ public sealed class SettingsWindow
             _invoker.GameBridge.GetFriends(requestIfEmpty: true);
 
         ImGui.SetNextItemWidth(-1f);
-        ImGui.InputTextWithHint("##atlasFrSearch", "Cari nama teman atau tag FC...", ref _friendSearch, 64);
+        ImGui.InputTextWithHint("##atlasFrSearch", "Search friend name or FC tag...", ref _friendSearch, 64);
         ImGui.Separator();
 
         ImGui.BeginChild("##atlasFrList", new Vector2(0f, -32f), false);
         var friends = _invoker.GameBridge.GetFriends(requestIfEmpty: false);
         if (friends.Count == 0)
         {
-            ImGui.TextWrapped("Daftar Friend List belum termuat. Buka jendela Friend List di game (tombol 'O') sekali lalu klik 'Refresh'.");
+            ImGui.TextWrapped("Friend List is not loaded yet. Open the in-game Friend List (press 'O') once, then click 'Refresh'.");
         }
         else
         {
@@ -1151,7 +1151,7 @@ public sealed class SettingsWindow
 
             bool cmdOk = _invoker.IsSlotAvailable(slot, _config);
             ImGui.TextColored(cmdOk ? WheelTheme.OnlineDot : WheelTheme.MutedText,
-                cmdOk ? "Command terdaftar dan siap dijalankan." : "Command belum terdeteksi di Dalamud saat ini.");
+                cmdOk ? "Command is registered and ready to execute." : "Command is not currently registered in Dalamud.");
         }
         else if (slot.ActionType == WheelActionType.SwitchPage)
         {
@@ -1170,7 +1170,7 @@ public sealed class SettingsWindow
                 }
                 ImGui.EndCombo();
             }
-            ImGui.TextColored(WheelTheme.MutedText, "Tips: Hover selama ~0.3 detik saat Hold-to-Open untuk pindah ring otomatis!");
+            ImGui.TextColored(WheelTheme.MutedText, "Tip: Hover for ~0.3s in Hold-to-Open mode to auto-switch rings!");
         }
         else if (slot.ActionType == WheelActionType.GameCommand)
         {
@@ -1251,7 +1251,7 @@ public sealed class SettingsWindow
         string target = slot.Target;
         float pickBtnW = 156f;
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - pickBtnW - 8f);
-        if (ImGui.InputTextWithHint("##friendTarget", "ContentId|FriendName (pilih via tombol)", ref target, 96))
+        if (ImGui.InputTextWithHint("##friendTarget", "ContentId|FriendName (use picker button)", ref target, 96))
         {
             slot.Target = target;
             _saveConfig();
@@ -1268,12 +1268,12 @@ public sealed class SettingsWindow
         if (GameBridge.TryParseFriendContentId(slot.Target, out _))
         {
             string friendName = GameBridge.ExtractFriendDisplayName(slot.Target);
-            ImGui.TextColored(WheelTheme.OnlineDot, $"Siap membuka Estate Teleportation untuk: {friendName}");
-            ImGui.TextColored(WheelTheme.MutedText, "Langsung membuka jendela Estate Teleportation teman tanpa harus membuka Friend List.");
+            ImGui.TextColored(WheelTheme.OnlineDot, $"Ready to open Estate Teleportation for: {friendName}");
+            ImGui.TextColored(WheelTheme.MutedText, "Opens your friend's Estate Teleportation window directly without opening Friend List.");
         }
         else
         {
-            ImGui.TextColored(WheelTheme.MutedText, "Klik 'Pick Friend...' untuk memilih teman dari Friend List Anda.");
+            ImGui.TextColored(WheelTheme.MutedText, "Click 'Pick Friend...' to choose a friend from your Friend List.");
         }
     }
 
@@ -1289,14 +1289,14 @@ public sealed class SettingsWindow
             _invoker.GameBridge.GetFriends(requestIfEmpty: true);
 
         ImGui.SetNextItemWidth(-1f);
-        ImGui.InputTextWithHint("##friendSearch", "Cari nama teman atau tag FC...", ref _friendSearch, 64);
+        ImGui.InputTextWithHint("##friendSearch", "Search friend name or FC tag...", ref _friendSearch, 64);
         ImGui.Separator();
 
         ImGui.BeginChild("##friendPickerList", new Vector2(0f, -32f), false);
         var friends = _invoker.GameBridge.GetFriends(requestIfEmpty: false);
         if (friends.Count == 0)
         {
-            ImGui.TextWrapped("Daftar Friend List belum termuat. Buka jendela Friend List di dalam game (tombol 'O') sekali lalu klik tombol 'Refresh' di kanan atas.");
+            ImGui.TextWrapped("Friend List is not loaded yet. Open the in-game Friend List (press 'O') once, then click 'Refresh' in the top right.");
         }
         else
         {
@@ -1342,7 +1342,7 @@ public sealed class SettingsWindow
         string target = slot.Target;
         float pickBtnW = 156f;
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - pickBtnW - 8f);
-        if (ImGui.InputTextWithHint("##tpTarget", "AetheryteId:SubIndex (pilih via tombol)", ref target, 32))
+        if (ImGui.InputTextWithHint("##tpTarget", "AetheryteId:SubIndex (use picker button)", ref target, 32))
         {
             slot.Target = target;
             _saveConfig();
@@ -1364,11 +1364,11 @@ public sealed class SettingsWindow
         }
         else if (!string.IsNullOrWhiteSpace(slot.Target))
         {
-            ImGui.TextColored(WheelTheme.Warning, $"Aetheryte \"{slot.Target}\" belum terbuka di karakter ini atau tidak valid.");
+            ImGui.TextColored(WheelTheme.Warning, $"Aetheryte \"{slot.Target}\" is not unlocked on this character or is invalid.");
         }
         else
         {
-            ImGui.TextColored(WheelTheme.MutedText, "Klik 'Pick Aetheryte...' untuk memilih kota, estate, atau apartment tujuan.");
+            ImGui.TextColored(WheelTheme.MutedText, "Click 'Pick Aetheryte...' to choose a city, estate, or apartment destination.");
         }
     }
 
@@ -1380,14 +1380,14 @@ public sealed class SettingsWindow
 
         ImGui.TextColored(_config.AccentColor, "Unlocked Aetherytes & Estates");
         ImGui.SetNextItemWidth(-1f);
-        ImGui.InputTextWithHint("##aethSearch", "Cari kota, zona, estate, apartment...", ref _aetheryteSearch, 64);
+        ImGui.InputTextWithHint("##aethSearch", "Search city, zone, estate, apartment...", ref _aetheryteSearch, 64);
         ImGui.Separator();
 
         ImGui.BeginChild("##aethPickerList", new Vector2(0f, -32f), false);
         var list = _invoker.GameBridge.GetUnlockedAetherytes();
         if (list.Count == 0)
         {
-            ImGui.TextColored(WheelTheme.MutedText, "Belum ada daftar Aetheryte (pastikan karakter sudah login).");
+            ImGui.TextColored(WheelTheme.MutedText, "No Aetherytes available yet (make sure your character is logged in).");
         }
         else
         {
@@ -1487,7 +1487,7 @@ public sealed class SettingsWindow
 
     private void DrawComboEditor(WheelSlot slot)
     {
-        ImGui.TextColored(WheelTheme.MutedText, "Langkah-langkah yang dijalankan bersamaan (berurutan):");
+        ImGui.TextColored(WheelTheme.MutedText, "Action steps executed sequentially in one click:");
         if (ImGui.SmallButton("+ Add Step"))
         {
             slot.ComboSteps.Add(new WheelComboStep { ActionType = WheelActionType.PluginMainUi });
@@ -1645,7 +1645,7 @@ public sealed class SettingsWindow
     {
         if (string.IsNullOrWhiteSpace(slot.Target))
         {
-            ImGui.TextColored(WheelTheme.MutedText, "Pilih plugin dari 'Pick Plugin...' atau ketik InternalName.");
+            ImGui.TextColored(WheelTheme.MutedText, "Choose a plugin via 'Pick Plugin...' or enter its InternalName.");
             return;
         }
 
@@ -1655,21 +1655,21 @@ public sealed class SettingsWindow
             {
                 string uiCaps = (snap.HasMainUi, snap.HasConfigUi) switch
                 {
-                    (true, true) => "Main UI & Config UI tersedia",
-                    (true, false) => "Main UI tersedia",
-                    (false, true) => "Hanya Config UI",
-                    _ => "Tanpa UI standar — isi Fallback Command atau mode Slash Command",
+                    (true, true) => "Main UI & Config UI available",
+                    (true, false) => "Main UI available",
+                    (false, true) => "Config UI only",
+                    _ => "No standard UI — set a Fallback Command or use Slash Command mode",
                 };
                 ImGui.TextColored(WheelTheme.OnlineDot, $"Loaded: {snap.Name}  ·  {uiCaps}");
             }
             else
             {
-                ImGui.TextColored(WheelTheme.Warning, $"Terpasang tetapi tidak aktif (disabled): {snap.Name}");
+                ImGui.TextColored(WheelTheme.Warning, $"Installed but currently disabled: {snap.Name}");
             }
         }
         else
         {
-            ImGui.TextColored(WheelTheme.MutedText, $"Plugin \"{slot.Target}\" tidak ditemukan di daftar terpasang.");
+            ImGui.TextColored(WheelTheme.MutedText, $"Plugin \"{slot.Target}\" was not found among installed plugins.");
         }
     }
 
@@ -1681,7 +1681,7 @@ public sealed class SettingsWindow
 
         ImGui.TextColored(_config.AccentColor, "Installed Dalamud Plugins");
         ImGui.SetNextItemWidth(-1f);
-        ImGui.InputTextWithHint("##pluginSearch", "Cari nama plugin...", ref _pluginSearch, 64);
+        ImGui.InputTextWithHint("##pluginSearch", "Search plugin name...", ref _pluginSearch, 64);
         ImGui.Separator();
 
         ImGui.BeginChild("##pluginPickerList", new Vector2(0f, -32f), false);
@@ -1744,7 +1744,7 @@ public sealed class SettingsWindow
 
         ImGui.TextColored(_config.AccentColor, "Registered Dalamud Commands");
         ImGui.SetNextItemWidth(-1f);
-        ImGui.InputTextWithHint("##cmdSearch", "Cari /command atau deskripsi...", ref _commandSearch, 64);
+        ImGui.InputTextWithHint("##cmdSearch", "Search /command or description...", ref _commandSearch, 64);
         ImGui.Separator();
 
         ImGui.BeginChild("##cmdPickerList", new Vector2(0f, -32f), false);
@@ -1918,7 +1918,7 @@ public sealed class SettingsWindow
     {
         if (ImGui.BeginPopup("##NewRingPopup"))
         {
-            ImGui.TextUnformatted("Nama Ring Baru:");
+            ImGui.TextUnformatted("New Ring Name:");
             ImGui.SetNextItemWidth(220f);
             bool enter = ImGui.InputText("##newRingName", ref _newPageName, 40, ImGuiInputTextFlags.EnterReturnsTrue);
             if (ImGui.Button("Create") || enter)
@@ -1946,7 +1946,7 @@ public sealed class SettingsWindow
 
         if (ImGui.BeginPopup("##RenameRingPopup"))
         {
-            ImGui.TextUnformatted("Ganti Nama Ring:");
+            ImGui.TextUnformatted("Rename Ring:");
             ImGui.SetNextItemWidth(220f);
             bool enter = ImGui.InputText("##renameRingInput", ref _newPageName, 40, ImGuiInputTextFlags.EnterReturnsTrue);
             if (ImGui.Button("Save") || enter)
@@ -2019,7 +2019,7 @@ public sealed class SettingsWindow
             !_config.BlockWhenGameChatActive)
         {
             ImGui.TextColored(WheelTheme.Warning,
-                "Tips: Aktifkan 'Block hotkey while typing in FFXIV chat' di bawah agar tombol huruf tidak terpicu saat chat.");
+                "Tip: Enable 'Block hotkeys while typing in FFXIV Chat Box' below so letter keys don't trigger while chatting.");
         }
 
         ImGui.Spacing();
@@ -2327,7 +2327,7 @@ public sealed class SettingsWindow
         ImGui.Separator();
         ImGui.Spacing();
 
-        ImGui.TextWrapped("Salin seluruh susunan ring, slot, ikon, warna, dan pengaturan QuickWheel ke clipboard sebagai satu kode ringkas untuk backup atau berbagi profil.");
+        ImGui.TextWrapped("Copy your entire QuickWheel setup (rings, slots, icons, colors, and settings) to your clipboard as a compact shareable code for backup or sharing.");
         ImGui.Spacing();
 
         if (ImGui.Button("Copy Export Code to Clipboard", new Vector2(240f, 0f)))
@@ -2336,12 +2336,12 @@ public sealed class SettingsWindow
             {
                 string code = WheelConfig.ExportToCode(_config);
                 ImGui.SetClipboardText(code);
-                _importExportStatus = $"Berhasil menyalin kode export ke clipboard ({code.Length} karakter).";
+                _importExportStatus = $"Copied export code to clipboard ({code.Length} characters).";
                 _importExportError = false;
             }
             catch (Exception ex)
             {
-                _importExportStatus = $"Gagal export: {ex.Message}";
+                _importExportStatus = $"Export failed: {ex.Message}";
                 _importExportError = true;
             }
         }
@@ -2352,7 +2352,7 @@ public sealed class SettingsWindow
         ImGui.Separator();
         ImGui.Spacing();
 
-        ImGui.TextWrapped("Tempel kode export (QW1:...) atau JSON konfigurasi QuickWheel di bawah ini, lalu klik 'Import & Apply'.");
+        ImGui.TextWrapped("Paste a QuickWheel export code (QW1:...) or JSON configuration below, then click 'Import & Apply'.");
         ImGui.Spacing();
 
         if (ImGui.Button("Paste from Clipboard"))
@@ -2368,7 +2368,7 @@ public sealed class SettingsWindow
                 _editPageIndex = 0;
                 _editSlotIndex = 0;
                 _saveConfig();
-                _importExportStatus = $"Berhasil mengimpor {_config.Pages.Count} ring!";
+                _importExportStatus = $"Successfully imported {_config.Pages.Count} ring(s)!";
                 _importExportError = false;
             }
             else

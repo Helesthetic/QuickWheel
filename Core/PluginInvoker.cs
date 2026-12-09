@@ -247,7 +247,7 @@ public sealed class PluginInvoker
                         return false; // Keep wheel open when switching rings
                     }
 
-                    _chatGui.PrintError($"[QuickWheel] Ring \"{slot.Target}\" tidak ditemukan.");
+                    _chatGui.PrintError($"[QuickWheel] Ring \"{slot.Target}\" was not found.");
                     return true;
                 }
 
@@ -275,14 +275,14 @@ public sealed class PluginInvoker
                     if (GameBridge.TryParseTeleportTarget(slot.Target, out uint aethId, out byte subIdx))
                         _gameBridge.ExecuteTeleport(aethId, subIdx, slot.Label);
                     else
-                        _chatGui.PrintError($"[QuickWheel] Target Teleport \"{slot.Label}\" belum dipilih.");
+                        _chatGui.PrintError($"[QuickWheel] No Teleport destination configured for \"{slot.Label}\".");
                     return true;
 
                 case WheelActionType.FriendEstate:
                     if (GameBridge.TryParseFriendContentId(slot.Target, out ulong friendCid))
                         _gameBridge.ExecuteFriendEstateTeleport(friendCid, slot.Label);
                     else
-                        _chatGui.PrintError($"[QuickWheel] Teman untuk \"{slot.Label}\" belum dipilih.");
+                        _chatGui.PrintError($"[QuickWheel] No friend selected for \"{slot.Label}\".");
                     return true;
 
                 case WheelActionType.MultiAction:
@@ -297,7 +297,7 @@ public sealed class PluginInvoker
         {
             _log.Error(ex, "QuickWheel: Error executing slot '{Label}' ({Type}: {Target})",
                 slot.Label, slot.ActionType, slot.Target);
-            _chatGui.PrintError($"[QuickWheel] Gagal menjalankan \"{slot.Label}\": {ex.Message}");
+            _chatGui.PrintError($"[QuickWheel] Failed to execute \"{slot.Label}\": {ex.Message}");
             return true;
         }
     }
@@ -306,7 +306,7 @@ public sealed class PluginInvoker
     {
         if (slot.ComboSteps.Count == 0)
         {
-            _chatGui.PrintError($"[QuickWheel] Combo \"{slot.Label}\" belum memiliki langkah aksi.");
+            _chatGui.PrintError($"[QuickWheel] Combo \"{slot.Label}\" has no action steps configured.");
             return;
         }
 
@@ -374,7 +374,7 @@ public sealed class PluginInvoker
             }
 
             if (!quietMissing)
-                _chatGui.PrintError($"[QuickWheel] Plugin \"{matched.Name}\" aktif tetapi tidak memiliki jendela UI maupun Fallback Command.");
+                _chatGui.PrintError($"[QuickWheel] Plugin \"{matched.Name}\" is loaded but exposes no standard UI or fallback command.");
             return;
         }
 
@@ -384,16 +384,16 @@ public sealed class PluginInvoker
         if (!quietMissing)
         {
             if (matched != null)
-                _chatGui.PrintError($"[QuickWheel] Plugin \"{matched.Name}\" sedang tidak aktif (disabled).");
+                _chatGui.PrintError($"[QuickWheel] Plugin \"{matched.Name}\" is currently disabled.");
             else
-                _chatGui.PrintError($"[QuickWheel] Plugin \"{target}\" belum terpasang.");
+                _chatGui.PrintError($"[QuickWheel] Plugin \"{target}\" is not installed.");
         }
     }
 
     private void ExecuteSlashCommand(string rawCommand, string label)
     {
         if (!TryRunSlashCommand(rawCommand))
-            _chatGui.PrintError($"[QuickWheel] Command \"{rawCommand}\" ({label}) tidak ditemukan di Dalamud.");
+            _chatGui.PrintError($"[QuickWheel] Command \"{rawCommand}\" ({label}) is not registered in Dalamud.");
     }
 
     private bool TryRunSlashCommand(string rawCommand)

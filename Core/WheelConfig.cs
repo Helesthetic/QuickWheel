@@ -421,7 +421,7 @@ public sealed class WheelConfig : IPluginConfiguration
         string trimmed = (code ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
-            error = "Kode impor kosong.";
+            error = "Import code is empty.";
             return false;
         }
 
@@ -444,14 +444,14 @@ public sealed class WheelConfig : IPluginConfiguration
             }
             else
             {
-                error = "Format kode tidak dikenali (harus diawali 'QW1:' atau JSON valid).";
+                error = "Unrecognized format (must start with 'QW1:' or be valid JSON).";
                 return false;
             }
 
             var cfg = JsonConvert.DeserializeObject<WheelConfig>(json);
             if (cfg == null || cfg.Pages == null || cfg.Pages.Count == 0)
             {
-                error = "Konfigurasi tidak memiliki ring yang valid.";
+                error = "Configuration contains no valid rings.";
                 return false;
             }
 
@@ -461,7 +461,7 @@ public sealed class WheelConfig : IPluginConfiguration
         }
         catch (Exception ex)
         {
-            error = $"Gagal membaca konfigurasi: {ex.Message}";
+            error = $"Failed to parse configuration: {ex.Message}";
             return false;
         }
     }

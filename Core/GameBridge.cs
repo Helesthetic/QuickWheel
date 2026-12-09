@@ -527,41 +527,41 @@ public sealed class GameBridge
 
                 if (_clientState.IsGPosing)
                 {
-                    _chatGui.PrintError("[QuickWheel] Tidak bisa Teleport saat sedang berada di dalam GPose.");
+                    _chatGui.PrintError("[QuickWheel] Cannot teleport while inside GPose.");
                     return;
                 }
 
                 if (_condition[ConditionFlag.InCombat])
                 {
-                    _chatGui.PrintError("[QuickWheel] Tidak bisa Teleport saat sedang dalam pertarungan (In Combat).");
+                    _chatGui.PrintError("[QuickWheel] Cannot teleport while in combat.");
                     return;
                 }
 
                 if (_condition[ConditionFlag.BetweenAreas] || _condition[ConditionFlag.BetweenAreas51] ||
                     _condition[ConditionFlag.OccupiedInCutSceneEvent] || _condition[ConditionFlag.WatchingCutscene])
                 {
-                    _chatGui.PrintError("[QuickWheel] Tidak bisa Teleport saat sedang transisi area / cutscene.");
+                    _chatGui.PrintError("[QuickWheel] Cannot teleport during area transitions or cutscenes.");
                     return;
                 }
 
                 if (_condition[ConditionFlag.BoundByDuty] || _condition[ConditionFlag.BoundByDuty56])
                 {
-                    _chatGui.PrintError("[QuickWheel] Tidak bisa Teleport saat berada di dalam Duty.");
+                    _chatGui.PrintError("[QuickWheel] Cannot teleport while inside a duty.");
                     return;
                 }
 
                 if (!TryTeleportViaTelepoUnsafe(aetheryteId, subIndex, out bool foundInList))
                 {
                     if (!foundInList)
-                        _chatGui.PrintError($"[QuickWheel] Aetheryte \"{label}\" belum terbuka pada karakter ini.");
+                        _chatGui.PrintError($"[QuickWheel] Aetheryte \"{label}\" is not unlocked on this character.");
                     else
-                        _chatGui.PrintError($"[QuickWheel] Gagal memulai Teleport ke \"{label}\".");
+                        _chatGui.PrintError($"[QuickWheel] Failed to start teleport to \"{label}\".");
                 }
             }
             catch (Exception ex)
             {
                 _log.Warning(ex, "QuickWheel: Failed to cast Teleport to {Id}:{Sub}.", aetheryteId, subIndex);
-                _chatGui.PrintError($"[QuickWheel] Error saat Teleport: {ex.Message}");
+                _chatGui.PrintError($"[QuickWheel] Teleport error: {ex.Message}");
             }
         });
     }
@@ -679,36 +679,36 @@ public sealed class GameBridge
 
                 if (_clientState.IsGPosing)
                 {
-                    _chatGui.PrintError("[QuickWheel] Tidak bisa membuka Friend Estate Teleportation saat berada di GPose.");
+                    _chatGui.PrintError("[QuickWheel] Cannot open Friend Estate Teleportation while inside GPose.");
                     return;
                 }
 
                 if (_condition[ConditionFlag.InCombat])
                 {
-                    _chatGui.PrintError("[QuickWheel] Tidak bisa Teleport saat sedang dalam pertarungan (In Combat).");
+                    _chatGui.PrintError("[QuickWheel] Cannot teleport while in combat.");
                     return;
                 }
 
                 if (_condition[ConditionFlag.BetweenAreas] || _condition[ConditionFlag.BetweenAreas51] ||
                     _condition[ConditionFlag.OccupiedInCutSceneEvent] || _condition[ConditionFlag.WatchingCutscene])
                 {
-                    _chatGui.PrintError("[QuickWheel] Tidak bisa Teleport saat sedang transisi area / cutscene.");
+                    _chatGui.PrintError("[QuickWheel] Cannot teleport during area transitions or cutscenes.");
                     return;
                 }
 
                 if (_condition[ConditionFlag.BoundByDuty] || _condition[ConditionFlag.BoundByDuty56])
                 {
-                    _chatGui.PrintError("[QuickWheel] Tidak bisa Teleport saat berada di dalam Duty.");
+                    _chatGui.PrintError("[QuickWheel] Cannot teleport while inside a duty.");
                     return;
                 }
 
                 if (!OpenFriendEstateUnsafe(contentId))
-                    _chatGui.PrintError($"[QuickWheel] Gagal membuka Estate Teleportation untuk \"{label}\".");
+                    _chatGui.PrintError($"[QuickWheel] Failed to open Estate Teleportation for \"{label}\".");
             }
             catch (Exception ex)
             {
                 _log.Warning(ex, "QuickWheel: Failed to open friend estate teleportation for {Id}.", contentId);
-                _chatGui.PrintError($"[QuickWheel] Error saat membuka Estate teman: {ex.Message}");
+                _chatGui.PrintError($"[QuickWheel] Error opening friend estate: {ex.Message}");
             }
         });
     }

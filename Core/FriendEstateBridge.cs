@@ -153,7 +153,7 @@ public sealed class FriendEstateBridge : IDisposable
             }
         }
 
-        StatusMessage = "Selesai memindai seluruh estate teman.";
+        StatusMessage = "Finished scanning all friend estates.";
     }
 
     private void BeginOperation(PendingMode mode, AtlasFriendEntry friend, int rowIdx, string estateType, string address)
@@ -168,8 +168,8 @@ public sealed class FriendEstateBridge : IDisposable
 
         string display = string.IsNullOrWhiteSpace(friend.Label) ? friend.Name : friend.Label;
         StatusMessage = mode == PendingMode.ScanOnly
-            ? $"Memindai estate {display}..."
-            : $"Teleport ke {display}...";
+            ? $"Scanning {display}'s estates..."
+            : $"Teleporting to {display}...";
 
         _ = _framework.RunOnTick(() =>
         {
@@ -177,7 +177,7 @@ public sealed class FriendEstateBridge : IDisposable
             {
                 if (!OpenFriendEstateUnsafe(friend.ContentId))
                 {
-                    _chatGui.PrintError($"[QuickWheel] Gagal menghubungi Estate Teleportation untuk \"{display}\".");
+                    _chatGui.PrintError($"[QuickWheel] Failed to open Estate Teleportation for \"{display}\".");
                     FinishCurrentOperation();
                 }
             }
@@ -205,7 +205,7 @@ public sealed class FriendEstateBridge : IDisposable
         {
             string display = string.IsNullOrWhiteSpace(_activeFriend.Label) ? _activeFriend.Name : _activeFriend.Label;
             if (_mode == PendingMode.ScanOnly)
-                StatusMessage = $"{display}: tidak ada estate yang bisa diakses / izin dimatikan.";
+                StatusMessage = $"{display}: no accessible estates found (or teleport permission disabled).";
             FinishCurrentOperation();
             return;
         }
@@ -251,14 +251,14 @@ public sealed class FriendEstateBridge : IDisposable
 
         if (_mode == PendingMode.PassiveObserve)
         {
-            StatusMessage = $"Tercache {rows.Count} estate untuk {display}.";
+            StatusMessage = $"Cached {rows.Count} estate(s) for {display}.";
             FinishCurrentOperation();
             return;
         }
 
         if (_mode == PendingMode.ScanOnly)
         {
-            StatusMessage = $"{display}: ditemukan {rows.Count} estate.";
+            StatusMessage = $"{display}: found {rows.Count} estate(s).";
             addon->Close(true);
             FinishCurrentOperation();
             return;
@@ -273,7 +273,7 @@ public sealed class FriendEstateBridge : IDisposable
                 // Estates changed; reveal window so player can pick manually instead of clicking wrong row
                 if (addon->RootNode != null)
                     addon->RootNode->SetAlpha(255);
-                _chatGui.Print($"[QuickWheel] Daftar estate {display} berubah & sudah diperbarui. Silakan pilih tujuan Anda.");
+                _chatGui.Print($"[QuickWheel] {display}'s estate list changed and has been updated. Please select your destination.");
                 FinishCurrentOperation();
                 return;
             }
@@ -284,7 +284,7 @@ public sealed class FriendEstateBridge : IDisposable
             listComp->SelectItem(matchedIdx, false);
             listComp->DispatchItemEvent(matchedIdx, AtkEventType.ListItemClick);
 
-            StatusMessage = $"Teleport ke {display} ({rows[matchedIdx].ShortLabel}).";
+            StatusMessage = $"Teleporting to {display} ({rows[matchedIdx].ShortLabel}).";
             _mode = PendingMode.WaitAfterClick;
             _startedUtc = DateTime.UtcNow;
             return;
@@ -337,14 +337,14 @@ public sealed class FriendEstateBridge : IDisposable
     private bool CanOpenEstateDialog(out string reason)
     {
         reason = string.Empty;
-        if (!_clientState.IsLoggedIn) { reason = "Karakter belum login."; return false; }
-        if (_clientState.IsGPosing) { reason = "Tidak bisa Teleport saat berada di GPose."; return false; }
-        if (_condition[ConditionFlag.InCombat]) { reason = "Tidak bisa Teleport saat In Combat."; return false; }
-        if (_condition[ConditionFlag.BoundByDuty] || _condition[ConditionFlag.BoundByDuty56]) { reason = "Tidak bisa Teleport di dalam Duty."; return false; }
+        if (!_clientState.IsLoggedIn) { reason = "Character is not logged in."; return false; }
+        if (_clientState.IsGPosing) { reason = "Cannot teleport while inside GPose."; return false; }
+        if (_condition[ConditionFlag.InCombat]) { reason = "Cannot teleport while in combat."; return false; }
+        if (_condition[ConditionFlag.BoundByDuty] || _condition[ConditionFlag.BoundByDuty56]) { reason = "Cannot teleport while inside a duty."; return false; }
         if (_condition[ConditionFlag.BetweenAreas] || _condition[ConditionFlag.BetweenAreas51] ||
             _condition[ConditionFlag.OccupiedInCutSceneEvent] || _condition[ConditionFlag.WatchingCutscene])
         {
-            reason = "Tidak bisa Teleport saat transisi area / cutscene.";
+            reason = "Cannot teleport during area transitions or cutscenes.";
             return false;
         }
         return true;
