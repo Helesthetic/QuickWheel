@@ -521,7 +521,7 @@ public sealed class SettingsWindow
             ImGui.SameLine();
             ImGui.BeginDisabled(_config.AtlasFriends.Count == 0 || _invoker.FriendBridge.IsBusy);
             if (ImGui.Button("Scan All Estates"))
-                _invoker.FriendBridge.ScanAllFriends(_config.AtlasFriends);
+                _invoker.FriendBridge.ScanAllFriends(_config.AtlasFriends, f => _invoker.GameBridge.IsFriendAvailableOnCurrentWorld(f, out _));
             ImGui.EndDisabled();
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Automatically scan each friend's Apartments / Private Estate list so they appear instantly in the Outer Ring.");

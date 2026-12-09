@@ -38,6 +38,7 @@ public sealed class FriendEstateBridge : IDisposable
     private string _targetAddress = string.Empty;
     private DateTime _startedUtc;
     private int _readyStableTicks;
+    private volatile bool _disposed;
 
     // Sequential queue for "Scan All" in Settings
     private readonly Queue<AtlasFriendEntry> _scanQueue = new();
@@ -81,7 +82,7 @@ public sealed class FriendEstateBridge : IDisposable
         BeginOperation(PendingMode.ScanOnly, friend, -1, string.Empty, string.Empty);
     }
 
-    public void ScanAllFriends(IReadOnlyList<AtlasFriendEntry> friends)
+    public void ScanAllFriends(IReadOnlyList<AtlasFriendEntry> friends, Func<AtlasFriendEntry, bool>? isAvailableOnCurrentWorld = null)
     {
         if (friends.Count == 0 || !_clientState.IsLoggedIn)
             return;
@@ -94,14 +95,27 @@ public sealed class FriendEstateBridge : IDisposable
         }
 
         _scanQueue.Clear();
+        int skippedCrossWorld = 0;
         foreach (var f in friends)
         {
-            if (f.ContentId != 0)
-                _scanQueue.Enqueue(f);
+            if (f.ContentId == 0)
+                continue;
+            if (isAvailableOnCurrentWorld != null && !isAvailableOnCurrentWorld(f))
+            {
+                skippedCrossWorld++;
+                continue;
+            }
+            _scanQueue.Enqueue(f);
         }
 
         if (_scanQueue.Count > 0)
+        {
             StartNextQueuedScan();
+        }
+        else if (skippedCrossWorld > 0)
+        {
+            StatusMessage = $"Skipped {skippedCrossWorld} friend(s) on another world/region.";
+        }
     }
 
     /// <summary>
@@ -173,6 +187,8 @@ public sealed class FriendEstateBridge : IDisposable
 
         _ = _framework.RunOnTick(() =>
         {
+            if (_disposed)
+                return;
             try
             {
                 if (!OpenFriendEstateUnsafe(friend.ContentId))
@@ -191,7 +207,7 @@ public sealed class FriendEstateBridge : IDisposable
 
     private void OnFrameworkUpdate(IFramework framework)
     {
-        if (_mode == PendingMode.None || _activeFriend == null)
+        if (_disposed || _mode == PendingMode.None || _activeFriend == null)
             return;
 
         // Safety timeout (if friend has no estate, privacy disabled, or cross-world)
@@ -206,6 +222,7 @@ public sealed class FriendEstateBridge : IDisposable
             string display = string.IsNullOrWhiteSpace(_activeFriend.Label) ? _activeFriend.Name : _activeFriend.Label;
             if (_mode == PendingMode.ScanOnly)
                 StatusMessage = $"{display}: no accessible estates found (or teleport permission disabled).";
+            RestoreAddonAlphaIfVisibleUnsafe(closeIfScanOnly: _mode == PendingMode.ScanOnly);
             FinishCurrentOperation();
             return;
         }
@@ -319,15 +336,17 @@ public sealed class FriendEstateBridge : IDisposable
         _targetAddress = string.Empty;
         _readyStableTicks = 0;
 
-        if (_scanQueue.Count > 0)
+        if (!_disposed && _scanQueue.Count > 0)
         {
             // Small breath before scanning next friend so FFXIV finishes closing the previous addon cleanly
             _ = Task.Run(async () =>
             {
                 await Task.Delay(260).ConfigureAwait(false);
+                if (_disposed)
+                    return;
                 _ = _framework.RunOnTick(() =>
                 {
-                    if (_mode == PendingMode.None && _scanQueue.Count > 0)
+                    if (!_disposed && _mode == PendingMode.None && _scanQueue.Count > 0)
                         StartNextQueuedScan();
                 });
             });
@@ -539,8 +558,29 @@ public sealed class FriendEstateBridge : IDisposable
         return liveRows.Count == 1 ? liveRows[0].RowIndex : -1;
     }
 
+    private unsafe void RestoreAddonAlphaIfVisibleUnsafe(bool closeIfScanOnly)
+    {
+        try
+        {
+            var addon = _gameGui.GetAddonByName<AtkUnitBase>(AddonName, 1);
+            if (addon != null && addon->IsVisible)
+            {
+                if (addon->RootNode != null)
+                    addon->RootNode->SetAlpha(255);
+                if (closeIfScanOnly)
+                    addon->Close(true);
+            }
+        }
+        catch { }
+    }
+
     public void Dispose()
     {
+        _disposed = true;
+        _scanQueue.Clear();
+        _mode = PendingMode.None;
+        _activeFriend = null;
+        RestoreAddonAlphaIfVisibleUnsafe(closeIfScanOnly: false);
         _framework.Update -= OnFrameworkUpdate;
     }
 }

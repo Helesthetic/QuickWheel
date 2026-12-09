@@ -187,12 +187,11 @@ public sealed class WheelOverlay
             int regIdx = _atlasLockedRegionIdx;
             int itemIdx = _atlasHoveredAethIdx;
             AetheryteSnapshot? chosenAeth = null;
-            AtlasFriendEntry? chosenFriend = null;
             AtlasFriendEntry? chosenDetailOwner = null;
             CachedFriendEstate? chosenDetailEstate = null;
             bool chosenDetailNeedsScan = false;
 
-            if (regIdx >= 0 && regIdx < _atlasVisibleRegions.Count)
+            if (regIdx >= 0 && regIdx < _atlasVisibleRegions.Count && !_atlasVisibleRegions[regIdx].IsMuted)
             {
                 var reg = _atlasVisibleRegions[regIdx];
                 if (reg.IsFriendEstateDetail && reg.FriendOwner != null)
@@ -211,11 +210,6 @@ public sealed class WheelOverlay
                         chosenDetailNeedsScan = true;
                     }
                 }
-                else if (reg.IsFriendsGroup)
-                {
-                    if (itemIdx >= 0 && itemIdx < reg.Friends.Count)
-                        chosenFriend = reg.Friends[itemIdx];
-                }
                 else if (itemIdx >= 0 && itemIdx < reg.Aetherytes.Count)
                 {
                     chosenAeth = reg.Aetherytes[itemIdx];
@@ -233,12 +227,6 @@ public sealed class WheelOverlay
             {
                 _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
                 _invoker.FriendBridge.OpenAndObserveFriend(chosenDetailOwner);
-            }
-            else if (chosenFriend != null)
-            {
-                _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
-                string label = string.IsNullOrWhiteSpace(chosenFriend.Label) ? chosenFriend.Name : chosenFriend.Label;
-                _invoker.GameBridge.ExecuteFriendEstateTeleport(chosenFriend.ContentId, label);
             }
             else if (chosenAeth.HasValue)
             {
@@ -1224,13 +1212,6 @@ public sealed class WheelOverlay
                                 _invoker.FriendBridge.OpenAndObserveFriend(owner);
                             }
                         }
-                        else if (lockedReg.IsFriendsGroup)
-                        {
-                            var chosenFriend = lockedReg.Friends[_atlasHoveredAethIdx];
-                            string label = string.IsNullOrWhiteSpace(chosenFriend.Label) ? chosenFriend.Name : chosenFriend.Label;
-                            Close();
-                            _invoker.GameBridge.ExecuteFriendEstateTeleport(chosenFriend.ContentId, label);
-                        }
                         else
                         {
                             var chosen = lockedReg.Aetherytes[_atlasHoveredAethIdx];
@@ -1474,7 +1455,7 @@ public sealed class WheelOverlay
         {
             var activeReg = regions[lockedRegionIdx];
             int aCount = activeReg.ItemCount;
-            Vector4 outerAccent = (activeReg.IsFriendsGroup || activeReg.IsFriendEstateDetail) ? friendAccent : aetherAccent;
+            Vector4 outerAccent = activeReg.IsFriendEstateDetail ? friendAccent : aetherAccent;
             if (aCount > 0)
             {
                 float rOIn = rOuterIn;
@@ -1574,14 +1555,6 @@ public sealed class WheelOverlay
                                     WheelTheme.ToU32(friendAccent, 0.86f * oAlpha), maxW * 0.88f, effectiveLabelScale * 0.80f);
                             }
                         }
-                        else if (activeReg.IsFriendsGroup)
-                        {
-                            var fr = activeReg.Friends[i];
-                            string shortName = string.IsNullOrWhiteSpace(fr.Label) ? fr.Name : fr.Label;
-                            DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
-                            DrawCenteredTruncatedText(dl, "Estate", pos + new Vector2(0f, 9.5f * radiusRatio),
-                                WheelTheme.ToU32(friendAccent, (0.84f + 0.16f * h) * oAlpha), maxW * 0.88f, effectiveLabelScale * 0.80f);
-                        }
                         else
                         {
                             var aeth = activeReg.Aetherytes[i];
@@ -1620,7 +1593,7 @@ public sealed class WheelOverlay
                     ? mutedCol
                     : (reg.IsHomeAndFavs
                         ? primaryAccent
-                        : ((reg.IsFriendsGroup || reg.IsFriendEstateDetail) ? friendAccent : aetherAccent));
+                        : (reg.IsFriendEstateDetail ? friendAccent : aetherAccent));
                 float rIn = rInner + 1.5f * radiusRatio;
                 float rOut = rMid + (isLocked && hoveredAethIdx < 0 ? 3.5f * radiusRatio * h : 0f);
 
@@ -1755,14 +1728,6 @@ public sealed class WheelOverlay
                             WheelTheme.ToU32(friendAccent, ease), rHub * 1.65f, hubScale * 0.86f);
                     }
                 }
-                else if (lockedReg.IsFriendsGroup)
-                {
-                    var fr = lockedReg.Friends[hoveredAethIdx];
-                    string title = string.IsNullOrWhiteSpace(fr.Label) ? fr.Name : fr.Label;
-                    DrawCenteredTruncatedText(dl, title, center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.78f, hubScale);
-                    DrawCenteredTruncatedText(dl, "Friend Estate", center + new Vector2(0f, 9f * radiusRatio),
-                        WheelTheme.ToU32(friendAccent, ease), rHub * 1.65f, hubScale * 0.88f);
-                }
                 else
                 {
                     var aeth = lockedReg.Aetherytes[hoveredAethIdx];
@@ -1777,7 +1742,7 @@ public sealed class WheelOverlay
                 DrawCenteredTruncatedText(dl, reg.Name, center + new Vector2(0f, -7f * radiusRatio), titleCol, rHub * 1.75f, hubScale);
                 string countText = reg.IsFriendEstateDetail
                     ? (reg.FriendOwner != null && reg.FriendOwner.CachedEstates.Count > 0 ? $"{reg.FriendOwner.CachedEstates.Count} estates →" : "Open & Scan →")
-                    : (reg.IsFriendsGroup ? $"{reg.ItemCount} estates →" : $"{reg.ItemCount} spots →");
+                    : $"{reg.ItemCount} spots →";
                 DrawCenteredTruncatedText(dl, countText, center + new Vector2(0f, 9f * radiusRatio), subCol, rHub * 1.65f, hubScale * 0.86f);
             }
             else if (hoveredMutedIdx >= 0 && hoveredMutedIdx < regCount)

@@ -103,7 +103,7 @@ public sealed class Plugin : IDalamudPlugin
             int idx = PluginInvoker.FindPageIndex(_config, trimmed);
             if (idx >= 0)
             {
-                _overlay.Open(_config, isGpose: false, forcedPageIndex: idx);
+                _overlay.Open(_config, ClientState.IsGPosing, forcedPageIndex: idx);
                 return;
             }
         }
@@ -147,6 +147,10 @@ public sealed class Plugin : IDalamudPlugin
 
             case HotkeyEvent.ReleaseConfirm:
                 _overlay.ConfirmAndClose(_config);
+                break;
+
+            case HotkeyEvent.CancelWheel:
+                _overlay.Close(_config, playCancelSound: false);
                 break;
 
             case HotkeyEvent.ToggleWheel:

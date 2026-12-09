@@ -16,7 +16,7 @@
     <AssemblyTitle>QuickWheel</AssemblyTitle>
     <Authors>Helesthetic</Authors>
     <Product>QuickWheel</Product>
-    <Version>1.3.5</Version>
+    <Version>1.3.6</Version>
   </PropertyGroup>
 
   <ItemGroup>

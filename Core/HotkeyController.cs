@@ -8,6 +8,7 @@ public enum HotkeyEvent
     OpenWheel = 1,
     ReleaseConfirm = 2,
     ToggleWheel = 3,
+    CancelWheel = 4,
 }
 
 public readonly record struct HotkeyResult(HotkeyEvent Event, int TargetPageIndex = -1);
@@ -146,7 +147,7 @@ public sealed class HotkeyController
             _heldTriggerVk = 0;
             _holdSessionActive = false;
             return wasHolding && isWheelOpen
-                ? new HotkeyResult(HotkeyEvent.ReleaseConfirm)
+                ? new HotkeyResult(HotkeyEvent.CancelWheel)
                 : new HotkeyResult(HotkeyEvent.None);
         }
 
