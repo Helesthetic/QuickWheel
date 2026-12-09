@@ -219,6 +219,13 @@ public sealed class WheelConfig : IPluginConfiguration
     public bool RequireAlt { get; set; } = true;
     public bool RequireShift { get; set; }
 
+    // Gamepad / Controller (XInput + OEM/DirectInput fallback)
+    public bool EnableGamepad { get; set; } = true;
+    public GamepadTriggerPreset GamepadTriggerPreset { get; set; } = GamepadTriggerPreset.LbRb;
+    public bool GamepadUseLeftStick { get; set; }
+    public float GamepadStickDeadzone { get; set; } = 0.30f;
+    public bool GamepadInvertY { get; set; }
+
     // Behavior
     public bool AllowScrollPageSwitch { get; set; } = true;
     public bool HoverAutoSwitchEnabled { get; set; } = true;
@@ -264,6 +271,7 @@ public sealed class WheelConfig : IPluginConfiguration
         LabelScale = Math.Clamp(LabelScale, 0.65f, 1.60f);
         HoverAutoSwitchDelayMs = Math.Clamp(HoverAutoSwitchDelayMs, 120, 800);
         AtlasRegionSwitchDelayMs = Math.Clamp(AtlasRegionSwitchDelayMs, 0, 450);
+        GamepadStickDeadzone = Math.Clamp(GamepadStickDeadzone, 0.12f, 0.70f);
 
         if (Pages.Count == 0)
         {

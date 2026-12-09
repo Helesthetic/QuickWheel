@@ -10,6 +10,7 @@ public sealed class SettingsWindow
     private readonly WheelConfig _config;
     private readonly PluginInvoker _invoker;
     private readonly HotkeyController _hotkeys;
+    private readonly GamepadController _gamepad;
     private readonly IFontHandle _iconFont;
     private readonly Action _saveConfig;
     private readonly Action _openWheelNow;
@@ -132,6 +133,7 @@ public sealed class SettingsWindow
         WheelConfig config,
         PluginInvoker invoker,
         HotkeyController hotkeys,
+        GamepadController gamepad,
         IFontHandle iconFont,
         Action saveConfig,
         Action openWheelNow)
@@ -139,6 +141,7 @@ public sealed class SettingsWindow
         _config = config;
         _invoker = invoker;
         _hotkeys = hotkeys;
+        _gamepad = gamepad;
         _iconFont = iconFont;
         _saveConfig = saveConfig;
         _openWheelNow = openWheelNow;
@@ -205,6 +208,13 @@ public sealed class SettingsWindow
                 {
                     ImGui.Spacing();
                     DrawHotkeyAndBehaviorTab();
+                    ImGui.EndTabItem();
+                }
+
+                if (ImGui.BeginTabItem("Controller"))
+                {
+                    ImGui.Spacing();
+                    DrawControllerTab();
                     ImGui.EndTabItem();
                 }
 
@@ -2843,6 +2853,166 @@ public sealed class SettingsWindow
             ImGui.CloseCurrentPopup();
 
         ImGui.EndPopup();
+    }
+
+    private void DrawControllerTab()
+    {
+        var snap = _gamepad.PollState(_config, forceScan: true);
+        float availH = MathF.Max(260f, ImGui.GetContentRegionAvail().Y);
+
+        // Left Pane: Live Controller Status & Visual Analog Stick Tester
+        ImGui.BeginChild("##ControllerTesterPane", new Vector2(280f, availH), true);
+        {
+            ImGui.TextColored(_config.AccentColor, "Live Controller Tester");
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            // Connection badge
+            Vector4 statusCol = snap.Connected ? WheelTheme.OnlineDot : WheelTheme.OfflineDot;
+            ImGui.TextColored(statusCol, snap.Connected ? $"● Connected ({snap.BackendName})" : "● Disconnected");
+            if (!snap.Connected)
+            {
+                ImGui.TextWrapped("Plug in an Xbox, PlayStation, or OEM controller (XInput or DirectInput/HID) to test live input.");
+            }
+
+            ImGui.Spacing();
+
+            // Visual Stick Radar (shows live stick position + deadzone circle!)
+            float boxSide = MathF.Min(ImGui.GetContentRegionAvail().X, 185f);
+            float padX = MathF.Max(0f, (ImGui.GetContentRegionAvail().X - boxSide) * 0.5f);
+            if (padX > 0f)
+                ImGui.SetCursorPosX(ImGui.GetCursorPosX() + padX);
+
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            Vector2 boxSize = new(boxSide, boxSide);
+            Vector2 center = origin + boxSize * 0.5f;
+            float rMax = boxSide * 0.42f;
+            float rDead = rMax * Math.Clamp(_config.GamepadStickDeadzone, 0.12f, 0.70f);
+
+            ImGui.InvisibleButton("##StickTesterCanvas", boxSize);
+            var dl = ImGui.GetWindowDrawList();
+            dl.AddRectFilled(origin, origin + boxSize, WheelTheme.ToU32(0.045f, 0.052f, 0.072f, 0.78f), 8f);
+            dl.AddRect(origin, origin + boxSize, WheelTheme.ToU32(0.75f, 0.85f, 1.00f, 0.14f), 8f);
+
+            // Crosshair + outer range + deadzone circle
+            dl.AddLine(new Vector2(center.X - rMax, center.Y), new Vector2(center.X + rMax, center.Y), WheelTheme.ToU32(0.60f, 0.70f, 0.85f, 0.16f), 1f);
+            dl.AddLine(new Vector2(center.X, center.Y - rMax), new Vector2(center.X, center.Y + rMax), WheelTheme.ToU32(0.60f, 0.70f, 0.85f, 0.16f), 1f);
+            dl.AddCircle(center, rMax, WheelTheme.ToU32(0.75f, 0.85f, 1.00f, 0.24f), 40, 1.2f);
+            dl.AddCircleFilled(center, rDead, WheelTheme.ToU32(0.95f, 0.74f, 0.30f, 0.08f), 32);
+            dl.AddCircle(center, rDead, WheelTheme.ToU32(_config.AccentColor, 0.45f), 32, 1.1f);
+
+            Vector2 activeStick = _config.GamepadUseLeftStick ? snap.LeftStick : snap.RightStick;
+            float mag = activeStick.Length();
+            Vector2 clamped = mag > 1f ? activeStick / mag : activeStick;
+            Vector2 dotPos = center + clamped * rMax;
+            bool outsideDeadzone = snap.Connected && mag >= _config.GamepadStickDeadzone;
+
+            if (snap.Connected && mag > 0.02f)
+            {
+                dl.AddLine(center, dotPos, WheelTheme.ToU32(outsideDeadzone ? _config.AccentColor : WheelTheme.MutedText, 0.70f), 2f);
+            }
+            dl.AddCircleFilled(dotPos, outsideDeadzone ? 6.5f : 5.0f,
+                WheelTheme.ToU32(outsideDeadzone ? _config.AccentColor : WheelTheme.MutedText, snap.Connected ? 0.96f : 0.40f), 16);
+
+            ImGui.Spacing();
+            ImGui.TextColored(WheelTheme.MutedText, $"Aim Stick ({(_config.GamepadUseLeftStick ? "Left" : "Right")}): X={activeStick.X:+0.00;-0.00}  Y={activeStick.Y:+0.00;-0.00}");
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            ImGui.TextColored(WheelTheme.MutedText, "Pressed Buttons:");
+            ImGui.TextWrapped(snap.Connected ? GamepadController.GetActiveButtonsText(snap.Buttons) : "—");
+            if (snap.Connected && snap.RawButtonsMask != 0)
+                ImGui.TextColored(WheelTheme.MutedText, $"Raw Mask: 0x{snap.RawButtonsMask:X4}");
+        }
+        ImGui.EndChild();
+
+        ImGui.SameLine();
+
+        // Right Pane: Gamepad Settings & Usage Guide
+        ImGui.BeginChild("##ControllerSettingsPane", new Vector2(0f, availH), true);
+        {
+            ImGui.TextColored(_config.AccentColor, "Gamepad / Controller Settings (XInput + OEM / DirectInput)");
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            bool enableGp = _config.EnableGamepad;
+            if (ImGui.Checkbox("Enable Gamepad / Controller Support", ref enableGp))
+            {
+                _config.EnableGamepad = enableGp;
+                _saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Supports Xbox, modern OEM pads (Gamesir, 8BitDo, Fantech, Flydigi, Rexus) via XInput, plus legacy DirectInput/HID OEM pads via automatic fallback.");
+
+            ImGui.BeginDisabled(!_config.EnableGamepad);
+            ImGui.Spacing();
+
+            // Trigger Combo Preset
+            int presetIdx = (int)_config.GamepadTriggerPreset;
+            string[] presetNames =
+            [
+                GamepadController.GetTriggerPresetName(GamepadTriggerPreset.LbRb),
+                GamepadController.GetTriggerPresetName(GamepadTriggerPreset.LbL3),
+                GamepadController.GetTriggerPresetName(GamepadTriggerPreset.RbR3),
+                GamepadController.GetTriggerPresetName(GamepadTriggerPreset.L3R3),
+                GamepadController.GetTriggerPresetName(GamepadTriggerPreset.BackL3),
+                GamepadController.GetTriggerPresetName(GamepadTriggerPreset.BackStart),
+                GamepadController.GetTriggerPresetName(GamepadTriggerPreset.L3Only),
+                GamepadController.GetTriggerPresetName(GamepadTriggerPreset.R3Only),
+            ];
+            ImGui.SetNextItemWidth(250f);
+            if (ImGui.Combo("Trigger Combo##gpTrigger", ref presetIdx, presetNames, presetNames.Length))
+            {
+                _config.GamepadTriggerPreset = (GamepadTriggerPreset)presetIdx;
+                _saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Follows your Activation Mode (Hold-to-Open or Toggle) from the Hotkey & Behavior tab.");
+
+            // Aim Stick
+            int stickIdx = _config.GamepadUseLeftStick ? 1 : 0;
+            string[] stickNames = ["Right Stick (Recommended — keep walking)", "Left Stick"];
+            ImGui.SetNextItemWidth(250f);
+            if (ImGui.Combo("Aim Stick##gpStick", ref stickIdx, stickNames, stickNames.Length))
+            {
+                _config.GamepadUseLeftStick = stickIdx == 1;
+                _saveConfig();
+            }
+
+            // Deadzone
+            float dz = _config.GamepadStickDeadzone;
+            ImGui.SetNextItemWidth(250f);
+            if (ImGui.SliderFloat("Stick Deadzone##gpDz", ref dz, 0.12f, 0.65f, "%.2f"))
+            {
+                _config.GamepadStickDeadzone = dz;
+                _saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Increase if your controller has slight stick drift. Watch the gold circle on the left tester.");
+
+            // Invert Y (for OEM DirectInput controllers)
+            bool invertY = _config.GamepadInvertY;
+            if (ImGui.Checkbox("Invert Aim Stick Y-Axis (for some OEM / DirectInput pads)", ref invertY))
+            {
+                _config.GamepadInvertY = invertY;
+                _saveConfig();
+            }
+
+            ImGui.EndDisabled();
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            ImGui.TextColored(_config.AccentColor, "How to Use on Controller");
+            ImGui.BulletText("Open Wheel: Hold (or press in Toggle mode) your Trigger Combo — wheel spawns centered on screen.");
+            ImGui.BulletText("Select Slice: Tilt your Aim Stick toward any slice, then release Trigger Combo (or press A / Cross).");
+            ImGui.BulletText("Cancel: Return stick to center before releasing, or press B / Circle.");
+            ImGui.BulletText("Switch Rings / Atlas Pages: Press D-Pad Left or D-Pad Right.");
+            ImGui.BulletText("2-Ring Atlas (Teleport / Friends / Gearsets): Aim at Region/Friend/Role, hold 0.36s or press A to enter Outer Ring, aim at destination, release or press A to execute (press B to go back to Inner Ring).");
+        }
+        ImGui.EndChild();
     }
 
     private void SetHotkey(int vk, bool ctrl, bool alt, bool shift)

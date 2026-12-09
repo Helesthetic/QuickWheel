@@ -18,6 +18,9 @@ public sealed class WheelOverlay
 
     private bool _isOpen;
     private bool _isIsolatedSession;
+    private bool _isGamepadSession;
+    private bool _gamepadAtlasInOuter;
+    private float _gamepadAtlasLockTimer;
     private Vector2 _center;
     private int _currentPageIndex;
     private int _hoveredIndex = -1;
@@ -54,11 +57,14 @@ public sealed class WheelOverlay
         _iconFont = iconFont;
     }
 
-    public void Open(WheelConfig config, bool isGpose, int forcedPageIndex = -1)
+    public void Open(WheelConfig config, bool isGpose, int forcedPageIndex = -1, bool fromGamepad = false)
     {
         config.EnsureDefaults();
         _invoker.RefreshCache(force: true);
         _isIsolatedSession = forcedPageIndex >= 0;
+        _isGamepadSession = fromGamepad;
+        _gamepadAtlasInOuter = false;
+        _gamepadAtlasLockTimer = 0f;
 
         if (forcedPageIndex >= 0 && forcedPageIndex < config.Pages.Count)
             _currentPageIndex = forcedPageIndex;
@@ -82,9 +88,9 @@ public sealed class WheelOverlay
         float pad = isAtlas
             ? config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth + 20f
             : config.OuterRadius + 24f;
-        Vector2 rawCenter = config.SpawnOrigin == WheelSpawnOrigin.AtCursor
-            ? ImGui.GetMousePos()
-            : vp.Pos + vp.Size * 0.5f;
+        Vector2 rawCenter = (fromGamepad || config.SpawnOrigin == WheelSpawnOrigin.ScreenCenter)
+            ? vp.Pos + vp.Size * 0.5f
+            : ImGui.GetMousePos();
 
         float halfW = MathF.Min(pad, vp.Size.X * 0.5f);
         float halfH = MathF.Min(pad, vp.Size.Y * 0.5f);
@@ -119,6 +125,9 @@ public sealed class WheelOverlay
 
         _isOpen = false;
         _isIsolatedSession = false;
+        _isGamepadSession = false;
+        _gamepadAtlasInOuter = false;
+        _gamepadAtlasLockTimer = 0f;
         _hoveredIndex = -1;
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
@@ -258,6 +267,9 @@ public sealed class WheelOverlay
         int selected = _hoveredIndex;
         _isOpen = false;
         _isIsolatedSession = false;
+        _isGamepadSession = false;
+        _gamepadAtlasInOuter = false;
+        _gamepadAtlasLockTimer = 0f;
         _hoveredIndex = -1;
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
@@ -277,7 +289,7 @@ public sealed class WheelOverlay
         }
     }
 
-    public void Draw(WheelConfig config, bool reducedMotion, bool isGpose, Action saveConfig)
+    public void Draw(WheelConfig config, bool reducedMotion, bool isGpose, Action saveConfig, GamepadFrameInput gpInput = default)
     {
         if (!_isOpen && _openAnim <= 0.001f)
             return;
@@ -313,7 +325,7 @@ public sealed class WheelOverlay
 
         if (page.IsAnyAtlas)
         {
-            DrawTeleportAtlasOverlay(config, page, dt, reducedMotion, isGpose, saveConfig);
+            DrawTeleportAtlasOverlay(config, page, dt, reducedMotion, isGpose, saveConfig, gpInput);
             return;
         }
 
@@ -324,20 +336,63 @@ public sealed class WheelOverlay
         }
 
         var io = ImGui.GetIO();
-        Vector2 mouse = io.MousePos;
+        Vector2 pointer = _isGamepadSession
+            ? (gpInput.AimVector != Vector2.Zero ? _center + gpInput.AimVector * (config.OuterRadius + 18f) : _center)
+            : io.MousePos;
         float hoverSwitchProgress = 0f;
 
         if (_isOpen)
         {
-            // Cancel on ESC
-            if (ImGui.IsKeyPressed(ImGuiKey.Escape))
+            // Cancel on ESC or Gamepad B
+            if (ImGui.IsKeyPressed(ImGuiKey.Escape) || (_isGamepadSession && gpInput.CancelPressed))
             {
                 Close(config, playCancelSound: true);
                 return;
             }
 
+            // Gamepad D-Pad Left / Right cycles pages
+            if (_isGamepadSession && config.Pages.Count > 1 && !_isIsolatedSession)
+            {
+                if (gpInput.PagePrevPressed)
+                {
+                    SwitchPageStep(config, -1, isGpose, playSound: true);
+                    saveConfig();
+                    return;
+                }
+                if (gpInput.PageNextPressed)
+                {
+                    SwitchPageStep(config, +1, isGpose, playSound: true);
+                    saveConfig();
+                    return;
+                }
+            }
+
             // Compute polar hovered slice (O(1), infinite flick distance outside deadzone!)
-            _hoveredIndex = HitTestSlice(_center, mouse, config.InnerRadius * 0.88f, page.Slots.Count);
+            _hoveredIndex = _isGamepadSession
+                ? (gpInput.AimVector != Vector2.Zero
+                    ? HitTestSlice(_center, _center + gpInput.AimVector * 120f, 10f, page.Slots.Count)
+                    : -1)
+                : HitTestSlice(_center, pointer, config.InnerRadius * 0.88f, page.Slots.Count);
+
+            // Gamepad A confirms hovered slice immediately (in Toggle or Hold mode)
+            if (_isGamepadSession && gpInput.ConfirmPressed && _hoveredIndex >= 0 && _hoveredIndex < page.Slots.Count)
+            {
+                var slot = page.Slots[_hoveredIndex];
+                uint snd = slot.ActionType == WheelActionType.SwitchPage
+                    ? GameBridge.SoundSwitchRing
+                    : GameBridge.SoundConfirm;
+                _invoker.GameBridge.PlayUiSound(snd, config.EnableUiSounds);
+
+                bool shouldClose = _invoker.Execute(slot, config, idx =>
+                {
+                    SwitchPage(config, idx, playSound: false);
+                    saveConfig();
+                });
+
+                if (shouldClose)
+                    Close();
+                return;
+            }
 
             if (_hoveredIndex != _prevHoveredIndex)
             {
@@ -482,7 +537,7 @@ public sealed class WheelOverlay
             invoker: _invoker,
             iconFont: _iconFont,
             radiusOverride: -1f,
-            pointerPos: _isOpen ? mouse : null,
+            pointerPos: _isOpen ? pointer : null,
             hoverSwitchProgress: hoverSwitchProgress);
     }
 
@@ -961,7 +1016,8 @@ public sealed class WheelOverlay
         float dt,
         bool reducedMotion,
         bool isGpose,
-        Action saveConfig)
+        Action saveConfig,
+        GamepadFrameInput gpInput)
     {
         int totalSubPages;
         if (page.IsFriendAtlas)
@@ -980,7 +1036,11 @@ public sealed class WheelOverlay
         }
 
         var io = ImGui.GetIO();
-        Vector2 mouse = io.MousePos;
+        Vector2 mouse = _isGamepadSession
+            ? (gpInput.AimVector != Vector2.Zero
+                ? _center + gpInput.AimVector * (_gamepadAtlasInOuter ? (config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth * 0.55f) : (config.OuterRadius * 0.78f))
+                : _center)
+            : io.MousePos;
 
         float rInner = config.InnerRadius;
         float rMid = config.OuterRadius;
@@ -997,6 +1057,114 @@ public sealed class WheelOverlay
                 return;
             }
 
+            if (_isGamepadSession)
+            {
+                // B backs out of Outer Ring first, or closes wheel if already in Inner Ring
+                if (gpInput.CancelPressed)
+                {
+                    if (_gamepadAtlasInOuter)
+                    {
+                        _gamepadAtlasInOuter = false;
+                        _atlasHoveredAethIdx = -1;
+                        _atlasPrevHoveredAethIdx = -1;
+                        _gamepadAtlasLockTimer = 0f;
+                        _invoker.GameBridge.PlayUiSound(GameBridge.SoundCancel, config.EnableUiSounds);
+                    }
+                    else
+                    {
+                        Close(config, playCancelSound: true);
+                        return;
+                    }
+                }
+
+                // D-Pad Left/Right cycles Atlas sub-pages (or rings when not isolated)
+                if (gpInput.PagePrevPressed || gpInput.PageNextPressed)
+                {
+                    int dir = gpInput.PageNextPressed ? +1 : -1;
+                    if (totalSubPages > 1)
+                    {
+                        _atlasSubPage = (_atlasSubPage + dir + totalSubPages) % totalSubPages;
+                        ResetAtlasRegionSelection();
+                        _gamepadAtlasInOuter = false;
+                        _gamepadAtlasLockTimer = 0f;
+                        _invoker.GameBridge.PlayUiSound(GameBridge.SoundSwitchRing, config.EnableUiSounds);
+                    }
+                    else if (!_isIsolatedSession && config.Pages.Count > 1)
+                    {
+                        SwitchPageStep(config, dir, isGpose, playSound: true);
+                        saveConfig();
+                        return;
+                    }
+                }
+
+                if (!_gamepadAtlasInOuter)
+                {
+                    _atlasHoveredAethIdx = -1;
+                    _atlasPrevHoveredAethIdx = -1;
+
+                    if (gpInput.AimVector != Vector2.Zero && _atlasVisibleRegions.Count > 0)
+                    {
+                        int regHit = HitTestSlice(_center, _center + gpInput.AimVector * 120f, 10f, _atlasVisibleRegions.Count);
+                        if (regHit >= 0 && _atlasVisibleRegions[regHit].IsMuted)
+                        {
+                            hoveredMutedRegion = regHit;
+                            _gamepadAtlasLockTimer = 0f;
+                        }
+                        else if (regHit >= 0)
+                        {
+                            if (regHit != _atlasLockedRegionIdx)
+                            {
+                                SelectAtlasRegion(regHit, config, reducedMotion);
+                                _gamepadAtlasLockTimer = 0f;
+                            }
+
+                            // Press A OR hold stick on region for 0.36s to enter Outer Ring
+                            _gamepadAtlasLockTimer += dt;
+                            pendingSwitchProgress = Math.Clamp(_gamepadAtlasLockTimer / 0.36f, 0f, 1f);
+                            if (gpInput.ConfirmPressed || _gamepadAtlasLockTimer >= 0.36f)
+                            {
+                                _gamepadAtlasInOuter = true;
+                                _gamepadAtlasLockTimer = 0f;
+                                pendingSwitchProgress = 0f;
+                                _invoker.GameBridge.PlayUiSound(GameBridge.SoundConfirm, config.EnableUiSounds);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _gamepadAtlasLockTimer = 0f;
+                    }
+                }
+                else
+                {
+                    if (_atlasLockedRegionIdx >= 0 && _atlasLockedRegionIdx < _atlasVisibleRegions.Count)
+                    {
+                        var lockedReg = _atlasVisibleRegions[_atlasLockedRegionIdx];
+                        _atlasHoveredAethIdx = gpInput.AimVector != Vector2.Zero
+                            ? HitTestSlice(_center, _center + gpInput.AimVector * 120f, 10f, lockedReg.ItemCount)
+                            : -1;
+
+                        if (_atlasHoveredAethIdx != _atlasPrevHoveredAethIdx)
+                        {
+                            if (_atlasHoveredAethIdx >= 0)
+                                _invoker.GameBridge.PlayUiSound(GameBridge.SoundHoverTick, config.EnableUiSounds);
+                            _atlasPrevHoveredAethIdx = _atlasHoveredAethIdx;
+                        }
+
+                        if (gpInput.ConfirmPressed && _atlasHoveredAethIdx >= 0)
+                        {
+                            ConfirmAndClose(config);
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        _gamepadAtlasInOuter = false;
+                    }
+                }
+            }
+            else
+            {
             // 4-Zone Concentric Hit Test with Smart Region Lock + Hysteresis + Anti-Swipe Dwell + Auto-Hide Collapse
             Vector2 delta = mouse - _center;
             float dist = delta.Length();
@@ -1265,6 +1433,7 @@ public sealed class WheelOverlay
                 }
             }
             ImGui.End();
+            }
         }
 
         // Smooth animations for inner regions & blooming outer ring
