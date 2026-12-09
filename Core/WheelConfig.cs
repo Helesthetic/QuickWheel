@@ -243,6 +243,7 @@ public sealed class WheelConfig : IPluginConfiguration
     public int ActivePageIndex { get; set; }
 
     // Visuals (Minimalist Dark Glass)
+    public bool AutoScaleResolution { get; set; } = true;
     public float OuterRadius { get; set; } = 156f;
     public float InnerRadius { get; set; } = 52f;
     public float SliceGapDeg { get; set; } = 2.0f;

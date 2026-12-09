@@ -2583,6 +2583,20 @@ public sealed class SettingsWindow
 
         ImGui.Spacing();
 
+        bool autoScale = _config.AutoScaleResolution;
+        if (ImGui.Checkbox("Auto-Scale for 2K / 4K & Dalamud UI Scale", ref autoScale))
+        {
+            _config.AutoScaleResolution = autoScale;
+            _saveConfig();
+        }
+        ImGui.SameLine(0f, 10f);
+        float liveScale = WheelOverlay.GetResolutionScale(_config);
+        ImGui.TextColored(WheelTheme.MutedText, $"(Active: {liveScale:0.00}x)");
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Automatically scales the wheel on 1440p (2K), 2160p (4K), ultrawide monitors, and GPose hotsampling while staying 1.00x on 1080p.");
+
+        ImGui.Spacing();
+
         float outer = _config.OuterRadius;
         ImGui.SetNextItemWidth(280f);
         if (ImGui.SliderFloat("Outer Radius", ref outer, 76f, 280f, "%.0f px"))

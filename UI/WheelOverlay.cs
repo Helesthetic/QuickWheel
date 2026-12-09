@@ -1,6 +1,7 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.ManagedFontAtlas;
+using Dalamud.Interface.Utility;
 using QuickWheel.Core;
 
 namespace QuickWheel.UI;
@@ -51,6 +52,21 @@ public sealed class WheelOverlay
     public bool IsOpen => _isOpen;
     public int CurrentPageIndex => _currentPageIndex;
 
+    /// <summary>
+    /// Computes resolution/DPI scale so the wheel maintains identical physical proportions on 1080p, 1440p (2K),
+    /// 2160p (4K), ultrawide displays, and GPose hotsampling without double-scaling Dalamud fonts.
+    /// </summary>
+    public static float GetResolutionScale(WheelConfig config)
+    {
+        if (!config.AutoScaleResolution)
+            return 1f;
+
+        var vp = ImGui.GetMainViewport();
+        float heightScale = vp.Size.Y > 100f ? vp.Size.Y / 1080f : 1f;
+        float dpiScale = MathF.Max(0.5f, ImGuiHelpers.GlobalScale);
+        return Math.Clamp(MathF.Max(dpiScale, heightScale), 0.85f, 2.50f);
+    }
+
     public WheelOverlay(PluginInvoker invoker, IFontHandle iconFont)
     {
         _invoker = invoker;
@@ -85,9 +101,10 @@ public sealed class WheelOverlay
         var vp = ImGui.GetMainViewport();
         var activePage = GetActivePage(config);
         bool isAtlas = activePage is { IsAnyAtlas: true };
+        float resScale = GetResolutionScale(config);
         float pad = isAtlas
-            ? config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth + 20f
-            : config.OuterRadius + 24f;
+            ? (config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth + 20f) * resScale
+            : (config.OuterRadius + 24f) * resScale;
         Vector2 rawCenter = (fromGamepad || config.SpawnOrigin == WheelSpawnOrigin.ScreenCenter)
             ? vp.Pos + vp.Size * 0.5f
             : ImGui.GetMousePos();
@@ -172,7 +189,8 @@ public sealed class WheelOverlay
         if (config.Pages[wrapped].IsAnyAtlas)
         {
             var vp = ImGui.GetMainViewport();
-            float pad = config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth + 20f;
+            float resScale = GetResolutionScale(config);
+            float pad = (config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth + 20f) * resScale;
             float halfW = MathF.Min(pad, vp.Size.X * 0.5f);
             float halfH = MathF.Min(pad, vp.Size.Y * 0.5f);
             _center = new Vector2(
@@ -336,8 +354,9 @@ public sealed class WheelOverlay
         }
 
         var io = ImGui.GetIO();
+        float resScale = GetResolutionScale(config);
         Vector2 pointer = _isGamepadSession
-            ? (gpInput.AimVector != Vector2.Zero ? _center + gpInput.AimVector * (config.OuterRadius + 18f) : _center)
+            ? (gpInput.AimVector != Vector2.Zero ? _center + gpInput.AimVector * ((config.OuterRadius + 18f) * resScale) : _center)
             : io.MousePos;
         float hoverSwitchProgress = 0f;
 
@@ -372,7 +391,7 @@ public sealed class WheelOverlay
                 ? (gpInput.AimVector != Vector2.Zero
                     ? HitTestSlice(_center, _center + gpInput.AimVector * 120f, 10f, page.Slots.Count)
                     : -1)
-                : HitTestSlice(_center, pointer, config.InnerRadius * 0.88f, page.Slots.Count);
+                : HitTestSlice(_center, pointer, config.InnerRadius * resScale * 0.88f, page.Slots.Count);
 
             // Gamepad A confirms hovered slice immediately (in Toggle or Hold mode)
             if (_isGamepadSession && gpInput.ConfirmPressed && _hoveredIndex >= 0 && _hoveredIndex < page.Slots.Count)
@@ -432,7 +451,7 @@ public sealed class WheelOverlay
             }
 
             // Capture mouse clicks & scroll wheel over the wheel area
-            float capRadius = config.OuterRadius + 28f;
+            float capRadius = (config.OuterRadius + 28f) * resScale;
             ImGui.SetNextWindowPos(_center - new Vector2(capRadius, capRadius), ImGuiCond.Always);
             ImGui.SetNextWindowSize(new Vector2(capRadius * 2f, capRadius * 2f), ImGuiCond.Always);
 
@@ -536,7 +555,7 @@ public sealed class WheelOverlay
             alphaFactor: ease,
             invoker: _invoker,
             iconFont: _iconFont,
-            radiusOverride: -1f,
+            radiusOverride: config.OuterRadius * resScale,
             pointerPos: _isOpen ? pointer : null,
             hoverSwitchProgress: hoverSwitchProgress);
     }
@@ -601,7 +620,10 @@ public sealed class WheelOverlay
         int arcSegments = Math.Clamp(72 / count, 8, 28);
 
         float effectiveIconScale = config.IconScale * radiusRatio;
-        float effectiveLabelScale = config.LabelScale * MathF.Min(1f, radiusRatio * 1.05f);
+        float fontAutoScale = radiusRatio > 1f
+            ? (radiusRatio / MathF.Max(1f, ImGuiHelpers.GlobalScale))
+            : MathF.Min(1f, radiusRatio * 1.05f);
+        float effectiveLabelScale = config.LabelScale * fontAutoScale;
         Vector4 ringAccent = page.GetEffectiveAccent(config.AccentColor);
 
         // 2. Annular Dark-Glass Slices
@@ -1036,16 +1058,17 @@ public sealed class WheelOverlay
         }
 
         var io = ImGui.GetIO();
+        float resScale = GetResolutionScale(config);
         Vector2 mouse = _isGamepadSession
             ? (gpInput.AimVector != Vector2.Zero
-                ? _center + gpInput.AimVector * (_gamepadAtlasInOuter ? (config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth * 0.55f) : (config.OuterRadius * 0.78f))
+                ? _center + gpInput.AimVector * ((_gamepadAtlasInOuter ? (config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth * 0.55f) : (config.OuterRadius * 0.78f)) * resScale)
                 : _center)
             : io.MousePos;
 
-        float rInner = config.InnerRadius;
-        float rMid = config.OuterRadius;
-        float rOuterIn = rMid + AtlasOuterRingGap;
-        float rOuterOut = rOuterIn + AtlasOuterRingWidth;
+        float rInner = config.InnerRadius * resScale;
+        float rMid = config.OuterRadius * resScale;
+        float rOuterIn = rMid + AtlasOuterRingGap * resScale;
+        float rOuterOut = rOuterIn + AtlasOuterRingWidth * resScale;
         float pendingSwitchProgress = 0f;
         int hoveredMutedRegion = -1;
 
@@ -1168,8 +1191,8 @@ public sealed class WheelOverlay
             // 4-Zone Concentric Hit Test with Smart Region Lock + Hysteresis + Anti-Swipe Dwell + Auto-Hide Collapse
             Vector2 delta = mouse - _center;
             float dist = delta.Length();
-            float innerSwitchThreshold = _atlasPointerInOuter ? MathF.Max(rInner + 16f, rMid - 14f) : (rMid + 4f);
-            float outerMaxRadius = rOuterOut + 28f;
+            float innerSwitchThreshold = _atlasPointerInOuter ? MathF.Max(rInner + 16f * resScale, rMid - 14f * resScale) : (rMid + 4f * resScale);
+            float outerMaxRadius = rOuterOut + 28f * resScale;
             int hoveredInnerRegion = -1;
 
             if (dist < rInner * 0.88f)
@@ -1303,7 +1326,7 @@ public sealed class WheelOverlay
             }
 
             // Capture mouse clicks & scroll wheel over the full 2-ring bounding area
-            float capRadius = rOuterOut + 24f;
+            float capRadius = rOuterOut + 24f * resScale;
             ImGui.SetNextWindowPos(_center - new Vector2(capRadius, capRadius), ImGuiCond.Always);
             ImGui.SetNextWindowSize(new Vector2(capRadius * 2f, capRadius * 2f), ImGuiCond.Always);
 
@@ -1493,7 +1516,7 @@ public sealed class WheelOverlay
             outerEase,
             _invoker,
             iconFont: _iconFont,
-            radiusOverride: -1f,
+            radiusOverride: (config.OuterRadius + AtlasOuterRingGap + AtlasOuterRingWidth) * resScale,
             pointerPos: _isOpen ? mouse : null,
             pendingRegionIdx: _atlasPendingRegionIdx,
             pendingSwitchProgress: pendingSwitchProgress,
@@ -1684,7 +1707,10 @@ public sealed class WheelOverlay
         dl.AddCircleFilled(center, haloR + 5f * radiusRatio,  WheelTheme.ToU32(0.022f, 0.030f, 0.050f, 0.28f * ease), 72);
 
         int regCount = regions.Count;
-        float effectiveLabelScale = config.LabelScale * MathF.Min(1f, radiusRatio * 1.15f);
+        float fontAutoScale = radiusRatio > 1f
+            ? (radiusRatio / MathF.Max(1f, ImGuiHelpers.GlobalScale))
+            : MathF.Min(1f, radiusRatio * 1.15f);
+        float effectiveLabelScale = config.LabelScale * fontAutoScale;
         float effectiveIconScale = config.IconScale * radiusRatio;
 
         // 2. Outer Ring (Dynamic Aetherytes / Friends / Gearsets — blooms & fades smoothly!)
