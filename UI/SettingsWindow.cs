@@ -281,7 +281,7 @@ public sealed class SettingsWindow
             _saveConfig();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Buat ring Teleport 2-cincin (Inner Ring = Wilayah seperti Yok Tural/La Noscea, Outer Ring = daftar Aetheryte).");
+            ImGui.SetTooltip("Buat ring Teleport 2-cincin (Inner Ring = Wilayah yang sudah terbuka, Outer Ring = daftar Aetheryte).");
 
         ImGui.SameLine();
         if (ImGui.Button("+ Quick TP Ring"))
@@ -459,13 +459,13 @@ public sealed class SettingsWindow
             ImGui.Spacing();
 
             ImGui.TextWrapped("Ring ini terisi otomatis berdasarkan seluruh Wilayah & Aetheryte yang terbuka pada karakter Anda:");
-            ImGui.BulletText("Inner Ring: Pilih Wilayah (Home & Favs, Yok Tural, Xak Tural, La Noscea, dll.)");
+            ImGui.BulletText("Inner Ring: Pilih Wilayah yang sudah terbuka (Home & Favs, La Noscea, Black Shroud, Thanalan, dll.)");
             ImGui.BulletText("Outer Ring: Otomatis mekar menampilkan daftar Aetheryte di wilayah tersebut.");
             ImGui.BulletText("Scroll Mouse: Berpindah halaman wilayah jika karakter memiliki > 10 wilayah.");
             ImGui.Spacing();
 
             bool newestFirst = page.AtlasNewestFirst;
-            if (ImGui.Checkbox("Urutkan ekspansi terbaru lebih dulu (Dawntrail / Endwalker di Halaman 1)", ref newestFirst))
+            if (ImGui.Checkbox("Urutkan wilayah ekspansi terbaru di Halaman 1", ref newestFirst))
             {
                 page.AtlasNewestFirst = newestFirst;
                 _previewAtlasSubPage = 0;

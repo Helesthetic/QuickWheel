@@ -102,13 +102,13 @@ public sealed class WheelPage
 
     /// <summary>
     /// When true, this ring dynamically renders a 2-ring Concentric Teleport Atlas:
-    /// Inner Ring = FFXIV Regions (Home & Favs, Yok Tural, Xak Tural, La Noscea, etc.),
+    /// Inner Ring = unlocked FFXIV Regions (Home & Favs, La Noscea, Black Shroud, etc.),
     /// Outer Ring = Aetherytes of the hovered/locked region.
     /// </summary>
     public bool IsTeleportAtlas { get; set; }
 
     /// <summary>
-    /// For Teleport Atlas rings: place newest expansions (Dawntrail / Endwalker) on Atlas Page 1.
+    /// For Teleport Atlas rings: place newest unlocked expansion regions on Atlas Page 1.
     /// </summary>
     public bool AtlasNewestFirst { get; set; } = true;
 
