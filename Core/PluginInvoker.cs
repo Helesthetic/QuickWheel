@@ -171,6 +171,9 @@ public sealed class PluginInvoker
                 return GameBridge.TryParseTeleportTarget(slot.Target, out uint aethId, out byte subIdx) &&
                        _gameBridge.TryGetAetheryte(aethId, subIdx, out _);
 
+            case WheelActionType.FriendEstate:
+                return GameBridge.TryParseFriendContentId(slot.Target, out _);
+
             case WheelActionType.MultiAction:
                 return slot.ComboSteps.Count > 0 && slot.ComboSteps.Any(s => !string.IsNullOrWhiteSpace(s.Target));
 
@@ -204,6 +207,7 @@ public sealed class PluginInvoker
             WheelActionType.GameCommand    => $"Game · {slot.Target}",
             WheelActionType.MultiAction    => $"Combo · {slot.ComboSteps.Count} steps",
             WheelActionType.Teleport       => FormatTeleportSubtitle(slot.Target),
+            WheelActionType.FriendEstate   => "Friend Estate",
             _ => string.Empty,
         };
     }
@@ -268,6 +272,13 @@ public sealed class PluginInvoker
                         _gameBridge.ExecuteTeleport(aethId, subIdx, slot.Label);
                     else
                         _chatGui.PrintError($"[QuickWheel] Target Teleport \"{slot.Label}\" belum dipilih.");
+                    return true;
+
+                case WheelActionType.FriendEstate:
+                    if (GameBridge.TryParseFriendContentId(slot.Target, out ulong friendCid))
+                        _gameBridge.ExecuteFriendEstateTeleport(friendCid, slot.Label);
+                    else
+                        _chatGui.PrintError($"[QuickWheel] Teman untuk \"{slot.Label}\" belum dipilih.");
                     return true;
 
                 case WheelActionType.MultiAction:

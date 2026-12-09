@@ -587,8 +587,9 @@ public sealed class WheelOverlay
                 {
                     WheelActionType.SwitchPage  => WheelTheme.SwitchDot,
                     WheelActionType.MultiAction => sliceAccent,
-                    WheelActionType.GameCommand => new Vector4(0.68f, 0.58f, 1.00f, 1.00f),
-                    WheelActionType.Teleport    => available ? new Vector4(0.28f, 0.90f, 1.00f, 1.00f) : WheelTheme.OfflineDot,
+                    WheelActionType.GameCommand  => new Vector4(0.68f, 0.58f, 1.00f, 1.00f),
+                    WheelActionType.Teleport     => available ? new Vector4(0.28f, 0.90f, 1.00f, 1.00f) : WheelTheme.OfflineDot,
+                    WheelActionType.FriendEstate => available ? new Vector4(0.98f, 0.56f, 0.72f, 1.00f) : WheelTheme.OfflineDot,
                     _ => available ? WheelTheme.OnlineDot : WheelTheme.OfflineDot,
                 };
                 dl.AddCircleFilled(dotPos, 2.3f * radiusRatio, WheelTheme.ToU32(dotBase, (0.70f + 0.30f * h) * alphaFactor), 12);

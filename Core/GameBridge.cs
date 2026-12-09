@@ -6,6 +6,8 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.System.String;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Client.UI.Info;
 using Lumina.Excel.Sheets;
 
 namespace QuickWheel.Core;
@@ -48,6 +50,12 @@ public sealed class TeleportRegionGroup
     public List<AetheryteSnapshot> Aetherytes { get; init; } = [];
 }
 
+public readonly record struct FriendSnapshot(
+    ulong ContentId,
+    string Name,
+    string FcTag,
+    bool IsOtherServer);
+
 /// <summary>
 /// Safe wrapper around FFXIV native UI & game services:
 /// - Executing native FFXIV game commands (/gpose, /visor, /cpose, /hud, emotes)
@@ -76,6 +84,7 @@ public sealed class GameBridge
     private readonly List<AetheryteSnapshot> _sortedAetherytes = [];
     private readonly List<TeleportRegionGroup> _regionsOldestFirst = [];
     private readonly List<TeleportRegionGroup> _regionsNewestFirst = [];
+    private readonly List<FriendSnapshot> _sortedFriends = [];
     private DateTime _lastAetheryteRefreshUtc = DateTime.MinValue;
 
     public GameBridge(
@@ -571,6 +580,139 @@ public sealed class GameBridge
             return false;
 
         return telepo->Teleport(aetheryteId, subIndex);
+    }
+
+    public IReadOnlyList<FriendSnapshot> GetFriends(bool requestIfEmpty = false)
+    {
+        _sortedFriends.Clear();
+        if (!_clientState.IsLoggedIn)
+            return _sortedFriends;
+
+        try
+        {
+            PopulateFriendsUnsafe(requestIfEmpty);
+            _sortedFriends.Sort((a, b) =>
+            {
+                int srvCmp = a.IsOtherServer.CompareTo(b.IsOtherServer);
+                if (srvCmp != 0) return srvCmp;
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "QuickWheel: Failed to enumerate friend list.");
+        }
+
+        return _sortedFriends;
+    }
+
+    private unsafe void PopulateFriendsUnsafe(bool requestIfEmpty)
+    {
+        var proxy = InfoProxyFriendList.Instance();
+        if (proxy == null)
+            return;
+
+        uint count = proxy->GetEntryCount();
+        if (count == 0 && requestIfEmpty)
+        {
+            proxy->RequestData();
+            count = proxy->GetEntryCount();
+        }
+
+        for (uint i = 0; i < count; i++)
+        {
+            var entry = proxy->GetEntry(i);
+            if (entry == null || entry->ContentId == 0 || entry->WaitingForFriendListApproval)
+                continue;
+
+            string name = entry->NameString;
+            if (string.IsNullOrWhiteSpace(name))
+                continue;
+
+            string fcTag = entry->FCTagString;
+            _sortedFriends.Add(new FriendSnapshot(entry->ContentId, name, fcTag, entry->IsOtherServer));
+        }
+    }
+
+    public static bool TryParseFriendContentId(string target, out ulong contentId)
+    {
+        contentId = 0;
+        if (string.IsNullOrWhiteSpace(target))
+            return false;
+
+        string trimmed = target.Trim();
+        int sep = trimmed.IndexOf('|');
+        string idPart = sep > 0 ? trimmed[..sep].Trim() : trimmed;
+        return ulong.TryParse(idPart, out contentId) && contentId != 0;
+    }
+
+    public static string ExtractFriendDisplayName(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+            return string.Empty;
+        int sep = target.IndexOf('|');
+        return sep > 0 && sep + 1 < target.Length ? target[(sep + 1)..].Trim() : target.Trim();
+    }
+
+    /// <summary>
+    /// Opens FFXIV's native Estate Teleportation dialog directly for the specified friend's ContentId.
+    /// </summary>
+    public void ExecuteFriendEstateTeleport(ulong contentId, string label)
+    {
+        if (contentId == 0)
+            return;
+
+        _ = _framework.RunOnTick(() =>
+        {
+            try
+            {
+                if (!_clientState.IsLoggedIn)
+                    return;
+
+                if (_clientState.IsGPosing)
+                {
+                    _chatGui.PrintError("[QuickWheel] Tidak bisa membuka Friend Estate Teleportation saat berada di GPose.");
+                    return;
+                }
+
+                if (_condition[ConditionFlag.InCombat])
+                {
+                    _chatGui.PrintError("[QuickWheel] Tidak bisa Teleport saat sedang dalam pertarungan (In Combat).");
+                    return;
+                }
+
+                if (_condition[ConditionFlag.BetweenAreas] || _condition[ConditionFlag.BetweenAreas51] ||
+                    _condition[ConditionFlag.OccupiedInCutSceneEvent] || _condition[ConditionFlag.WatchingCutscene])
+                {
+                    _chatGui.PrintError("[QuickWheel] Tidak bisa Teleport saat sedang transisi area / cutscene.");
+                    return;
+                }
+
+                if (_condition[ConditionFlag.BoundByDuty] || _condition[ConditionFlag.BoundByDuty56])
+                {
+                    _chatGui.PrintError("[QuickWheel] Tidak bisa Teleport saat berada di dalam Duty.");
+                    return;
+                }
+
+                if (!OpenFriendEstateUnsafe(contentId))
+                    _chatGui.PrintError($"[QuickWheel] Gagal membuka Estate Teleportation untuk \"{label}\".");
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "QuickWheel: Failed to open friend estate teleportation for {Id}.", contentId);
+                _chatGui.PrintError($"[QuickWheel] Error saat membuka Estate teman: {ex.Message}");
+            }
+        });
+    }
+
+    private static unsafe bool OpenFriendEstateUnsafe(ulong contentId)
+    {
+        var agent = AgentFriendlist.Instance();
+        if (agent == null)
+            return false;
+
+        agent->OpenFriendEstateTeleportation(contentId);
+        return true;
     }
 
     /// <summary>

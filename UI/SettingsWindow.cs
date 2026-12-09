@@ -20,6 +20,7 @@ public sealed class SettingsWindow
     private string _pluginSearch = string.Empty;
     private string _commandSearch = string.Empty;
     private string _aetheryteSearch = string.Empty;
+    private string _friendSearch = string.Empty;
     private string _newPageName = string.Empty;
     private string _importBuffer = string.Empty;
     private string _importExportStatus = string.Empty;
@@ -637,8 +638,9 @@ public sealed class SettingsWindow
             {
                 WheelActionType.SwitchPage  => "[Ring]",
                 WheelActionType.GameCommand => "[Game]",
-                WheelActionType.MultiAction => $"[Combo×{slot.ComboSteps.Count}]",
-                WheelActionType.Teleport    => avail ? "[TP]" : "[OFF]",
+                WheelActionType.MultiAction  => $"[Combo×{slot.ComboSteps.Count}]",
+                WheelActionType.Teleport     => avail ? "[TP]" : "[OFF]",
+                WheelActionType.FriendEstate => avail ? "[Friend]" : "[OFF]",
                 _ => avail ? "[ON]" : "[OFF]",
             };
 
@@ -704,6 +706,7 @@ public sealed class SettingsWindow
             "Run Native FFXIV Command (/gpose, /visor, ...)",
             "Multi-Action / Studio Combo (Multiple Steps)",
             "Auto Teleport (Aetheryte / Estate)",
+            "Friend Estate Teleport (from Friend List)",
         ];
         ImGui.SetNextItemWidth(-1f);
         if (ImGui.Combo("Action##slotAction", ref actionType, actionNames, actionNames.Length))
@@ -712,7 +715,9 @@ public sealed class SettingsWindow
             if (slot.ActionType == WheelActionType.MultiAction && slot.ComboSteps.Count == 0)
                 slot.ComboSteps.Add(new WheelComboStep { ActionType = WheelActionType.PluginMainUi });
             else if (slot.ActionType == WheelActionType.Teleport && slot.GameIconId == 0)
-                slot.GameIconId = 111u; // Native Teleport icon
+                slot.GameIconId = 111u;
+            else if (slot.ActionType == WheelActionType.FriendEstate && slot.IconCode == 0xF12E)
+                slot.IconCode = 0xF015; // Home
             _saveConfig();
         }
 
@@ -834,12 +839,17 @@ public sealed class SettingsWindow
         {
             DrawTeleportEditor(slot);
         }
+        else if (slot.ActionType == WheelActionType.FriendEstate)
+        {
+            DrawFriendEstateEditor(slot);
+        }
 
         // Shared popups for Slot & Combo Steps
         DrawInstalledPluginPickerPopup(slot);
         DrawCommandPickerPopup(slot, isFallback: false);
         DrawCommandPickerPopup(slot, isFallback: true);
         DrawAetherytePickerPopup(slot);
+        DrawFriendPickerPopup(slot);
 
         ImGui.Spacing();
         ImGui.Separator();
@@ -867,6 +877,97 @@ public sealed class SettingsWindow
                 _saveConfig();
             }
         }
+    }
+
+    private void DrawFriendEstateEditor(WheelSlot slot)
+    {
+        string target = slot.Target;
+        float pickBtnW = 156f;
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - pickBtnW - 8f);
+        if (ImGui.InputTextWithHint("##friendTarget", "ContentId|FriendName (pilih via tombol)", ref target, 96))
+        {
+            slot.Target = target;
+            _saveConfig();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Pick Friend...", new Vector2(pickBtnW, 0f)))
+        {
+            _friendSearch = string.Empty;
+            _invoker.GameBridge.GetFriends(requestIfEmpty: true);
+            ImGui.OpenPopup("##FriendPickerPopup");
+        }
+
+        if (GameBridge.TryParseFriendContentId(slot.Target, out _))
+        {
+            string friendName = GameBridge.ExtractFriendDisplayName(slot.Target);
+            ImGui.TextColored(WheelTheme.OnlineDot, $"Siap membuka Estate Teleportation untuk: {friendName}");
+            ImGui.TextColored(WheelTheme.MutedText, "Langsung membuka jendela Estate Teleportation teman tanpa harus membuka Friend List.");
+        }
+        else
+        {
+            ImGui.TextColored(WheelTheme.MutedText, "Klik 'Pick Friend...' untuk memilih teman dari Friend List Anda.");
+        }
+    }
+
+    private void DrawFriendPickerPopup(WheelSlot slot)
+    {
+        ImGui.SetNextWindowSize(new Vector2(460f, 380f), ImGuiCond.Appearing);
+        if (!ImGui.BeginPopup("##FriendPickerPopup"))
+            return;
+
+        ImGui.TextColored(_config.AccentColor, "Friend List (Estate Teleportation)");
+        ImGui.SameLine(ImGui.GetContentRegionAvail().X - 66f);
+        if (ImGui.SmallButton("Refresh"))
+            _invoker.GameBridge.GetFriends(requestIfEmpty: true);
+
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputTextWithHint("##friendSearch", "Cari nama teman atau tag FC...", ref _friendSearch, 64);
+        ImGui.Separator();
+
+        ImGui.BeginChild("##friendPickerList", new Vector2(0f, -32f), false);
+        var friends = _invoker.GameBridge.GetFriends(requestIfEmpty: false);
+        if (friends.Count == 0)
+        {
+            ImGui.TextWrapped("Daftar Friend List belum termuat. Buka jendela Friend List di dalam game (tombol 'O') sekali lalu klik tombol 'Refresh' di kanan atas.");
+        }
+        else
+        {
+            foreach (var f in friends)
+            {
+                if (!string.IsNullOrWhiteSpace(_friendSearch) &&
+                    !f.Name.Contains(_friendSearch, StringComparison.OrdinalIgnoreCase) &&
+                    !f.FcTag.Contains(_friendSearch, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string fcPart = string.IsNullOrWhiteSpace(f.FcTag) ? string.Empty : $" «{f.FcTag}»";
+                string srvTag = f.IsOtherServer ? " [Cross-World]" : string.Empty;
+                string row = $"{f.Name}{fcPart}{srvTag}";
+
+                if (f.IsOtherServer)
+                    ImGui.PushStyleColor(ImGuiCol.Text, WheelTheme.MutedText);
+
+                if (ImGui.Selectable($"{row}##pick_fr_{f.ContentId}"))
+                {
+                    slot.Target = $"{f.ContentId}|{f.Name}";
+                    int sp = f.Name.IndexOf(' ');
+                    slot.Label = sp > 0 ? f.Name[..sp] : f.Name;
+                    if (slot.GameIconId == 0 && slot.IconCode == 0)
+                        slot.IconCode = 0xF015; // Home
+                    _saveConfig();
+                    ImGui.CloseCurrentPopup();
+                }
+
+                if (f.IsOtherServer)
+                    ImGui.PopStyleColor();
+            }
+        }
+        ImGui.EndChild();
+
+        if (ImGui.Button("Close", new Vector2(-1f, 0f)))
+            ImGui.CloseCurrentPopup();
+
+        ImGui.EndPopup();
     }
 
     private void DrawTeleportEditor(WheelSlot slot)
