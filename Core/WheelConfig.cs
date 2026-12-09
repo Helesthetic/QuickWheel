@@ -134,6 +134,8 @@ public sealed class AtlasFriendEntry
     public ulong ContentId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Label { get; set; } = string.Empty;
+    public int IconCode { get; set; } = 0xF007; // FontAwesome User
+    public uint GameIconId { get; set; }
     public List<CachedFriendEstate> CachedEstates { get; set; } = [];
 
     public AtlasFriendEntry Clone() => new()
@@ -141,6 +143,8 @@ public sealed class AtlasFriendEntry
         ContentId = ContentId,
         Name = Name,
         Label = Label,
+        IconCode = IconCode,
+        GameIconId = GameIconId,
         CachedEstates = CachedEstates.Select(e => e.Clone()).ToList(),
     };
 }
@@ -294,7 +298,11 @@ public sealed class WheelConfig : IPluginConfiguration
         AtlasFriends ??= [];
         AtlasFriends.RemoveAll(f => f == null || f.ContentId == 0);
         foreach (var f in AtlasFriends)
+        {
             f.CachedEstates ??= [];
+            if (f.IconCode == 0 && f.GameIconId == 0)
+                f.IconCode = 0xF007;
+        }
 
         if (ActivePageIndex < 0 || ActivePageIndex >= Pages.Count)
             ActivePageIndex = 0;

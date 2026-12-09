@@ -45,6 +45,7 @@ public sealed class TeleportRegionGroup
 {
     public string Name { get; init; } = string.Empty;
     public uint IconId { get; init; }
+    public int FontAwesomeIcon { get; init; }
     public uint ExVersionId { get; init; }
     public bool IsHomeAndFavs { get; init; }
     public bool IsFriendsGroup { get; init; }

@@ -17,6 +17,7 @@ public sealed class WheelOverlay
     private readonly IFontHandle _iconFont;
 
     private bool _isOpen;
+    private bool _isIsolatedSession;
     private Vector2 _center;
     private int _currentPageIndex;
     private int _hoveredIndex = -1;
@@ -55,6 +56,7 @@ public sealed class WheelOverlay
     {
         config.EnsureDefaults();
         _invoker.RefreshCache(force: true);
+        _isIsolatedSession = forcedPageIndex >= 0;
 
         if (forcedPageIndex >= 0 && forcedPageIndex < config.Pages.Count)
             _currentPageIndex = forcedPageIndex;
@@ -112,6 +114,7 @@ public sealed class WheelOverlay
             _invoker.GameBridge.PlayUiSound(GameBridge.SoundCancel, config.EnableUiSounds);
 
         _isOpen = false;
+        _isIsolatedSession = false;
         _hoveredIndex = -1;
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
@@ -247,6 +250,7 @@ public sealed class WheelOverlay
 
         int selected = _hoveredIndex;
         _isOpen = false;
+        _isIsolatedSession = false;
         _hoveredIndex = -1;
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
@@ -385,8 +389,8 @@ public sealed class WheelOverlay
 
             if (ImGui.Begin("##QuickWheelOverlayCapture", capFlags))
             {
-                // Scroll wheel to cycle pages (skipping rings disabled in GPose)
-                if (config.AllowScrollPageSwitch && config.Pages.Count > 1)
+                // Scroll wheel to cycle pages (disabled when opened via dedicated hotkey; skips rings disabled in GPose)
+                if (config.AllowScrollPageSwitch && !_isIsolatedSession && config.Pages.Count > 1)
                 {
                     float wheelDelta = io.MouseWheel;
                     if (wheelDelta > 0.1f)
@@ -1089,7 +1093,7 @@ public sealed class WheelOverlay
 
             if (ImGui.Begin("##QuickWheelAtlasCapture", capFlags))
             {
-                // Scroll cycles Atlas region pages first; wraps into other QuickWheel rings if desired
+                // Scroll cycles Atlas sub-pages; when opened via dedicated hotkey, stays strictly isolated inside this ring
                 if (config.AllowScrollPageSwitch)
                 {
                     float wheelDelta = io.MouseWheel;
@@ -1101,7 +1105,7 @@ public sealed class WheelOverlay
                             ResetAtlasRegionSelection();
                             _invoker.GameBridge.PlayUiSound(GameBridge.SoundSwitchRing, config.EnableUiSounds);
                         }
-                        else if (config.Pages.Count > 1)
+                        else if (!_isIsolatedSession && config.Pages.Count > 1)
                         {
                             SwitchPageStep(config, -1, isGpose, playSound: true);
                             saveConfig();
@@ -1123,7 +1127,7 @@ public sealed class WheelOverlay
                             ResetAtlasRegionSelection();
                             _invoker.GameBridge.PlayUiSound(GameBridge.SoundSwitchRing, config.EnableUiSounds);
                         }
-                        else if (config.Pages.Count > 1)
+                        else if (!_isIsolatedSession && config.Pages.Count > 1)
                         {
                             SwitchPageStep(config, +1, isGpose, playSound: true);
                             saveConfig();
@@ -1252,6 +1256,7 @@ public sealed class WheelOverlay
             ease,
             outerEase,
             _invoker,
+            iconFont: _iconFont,
             radiusOverride: -1f,
             pointerPos: _isOpen ? mouse : null,
             pendingRegionIdx: _atlasPendingRegionIdx,
@@ -1309,7 +1314,8 @@ public sealed class WheelOverlay
             output.Add(new TeleportRegionGroup
             {
                 Name = display,
-                IconId = 66105u, // Social/Friend icon
+                IconId = fr.GameIconId,
+                FontAwesomeIcon = fr.GameIconId == 0 ? (fr.IconCode != 0 ? fr.IconCode : 0xF007) : 0,
                 IsFriendEstateDetail = true,
                 FriendOwner = fr,
             });
@@ -1369,6 +1375,7 @@ public sealed class WheelOverlay
         float ease,
         float outerEase,
         PluginInvoker invoker,
+        IFontHandle? iconFont = null,
         float radiusOverride = -1f,
         Vector2? pointerPos = null,
         int pendingRegionIdx = -1,
@@ -1466,11 +1473,39 @@ public sealed class WheelOverlay
                             if (estates.Count > 0 && i < estates.Count)
                             {
                                 var est = estates[i];
-                                DrawCenteredTruncatedText(dl, est.ShortLabel, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
-                                uint costCol = est.GilCost == 0
-                                    ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
-                                    : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
-                                DrawCenteredTruncatedText(dl, est.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
+                                bool drawEstIcon = config.ShowIcons && iconFont != null && radiusRatio >= 0.60f;
+                                if (drawEstIcon && iconFont != null)
+                                {
+                                    int estGlyphCode = est.EstateType.Contains("Apartment", StringComparison.OrdinalIgnoreCase)
+                                        ? 0xF1AD // Building
+                                        : 0xF015; // Home
+                                    string estGlyph = WheelTheme.CodepointToUtf8(estGlyphCode);
+                                    using (iconFont.Push())
+                                    {
+                                        var font = ImGui.GetFont();
+                                        float baseSize = ImGui.GetFontSize();
+                                        float scaledSize = Math.Clamp(baseSize * effectiveIconScale * 0.78f, 9f, 22f);
+                                        float ratio = scaledSize / MathF.Max(1f, baseSize);
+                                        Vector2 sz = ImGui.CalcTextSize(estGlyph) * ratio;
+                                        uint estIconCol = isHov
+                                            ? WheelTheme.ToU32(1f, 1f, 1f, oAlpha)
+                                            : WheelTheme.ToU32(friendAccent, 0.92f * oAlpha);
+                                        dl.AddText(font, scaledSize, pos + new Vector2(0f, -15.5f * radiusRatio) - sz * 0.5f, estIconCol, estGlyph);
+                                    }
+                                    DrawCenteredTruncatedText(dl, est.ShortLabel, pos + new Vector2(0f, -1.0f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.92f);
+                                    uint costCol = est.GilCost == 0
+                                        ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
+                                        : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
+                                    DrawCenteredTruncatedText(dl, est.CostText, pos + new Vector2(0f, 12.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
+                                }
+                                else
+                                {
+                                    DrawCenteredTruncatedText(dl, est.ShortLabel, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
+                                    uint costCol = est.GilCost == 0
+                                        ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
+                                        : WheelTheme.ToU32(WheelTheme.GilYellow, (0.88f + 0.12f * h) * oAlpha);
+                                    DrawCenteredTruncatedText(dl, est.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
+                                }
                             }
                             else
                             {
@@ -1559,16 +1594,36 @@ public sealed class WheelOverlay
                     : WheelTheme.ToU32(0.88f, 0.92f, 0.98f, 0.88f * ease);
 
                 Dalamud.Interface.Textures.TextureWraps.IDalamudTextureWrap? wrap = null;
-                bool hasIcon = config.ShowIcons && radiusRatio >= 0.50f && reg.IconId > 0 &&
-                               invoker.TryGetGameIconWrap(reg.IconId, out wrap) && wrap != null;
+                bool hasGameIcon = config.ShowIcons && radiusRatio >= 0.50f && reg.IconId > 0 &&
+                                   invoker.TryGetGameIconWrap(reg.IconId, out wrap) && wrap != null;
+                bool hasFaIcon = !hasGameIcon && config.ShowIcons && radiusRatio >= 0.50f &&
+                                 reg.FontAwesomeIcon > 0 && iconFont != null;
 
                 float maxW = ComputeMaxLabelWidth(rContent, rStep, regCount);
-                if (hasIcon && wrap != null)
+                if (hasGameIcon && wrap != null)
                 {
                     float half = Math.Clamp(11.5f * effectiveIconScale, 6f, 22f);
                     Vector2 iPos = pos + new Vector2(0f, -9f * radiusRatio);
                     dl.AddImageRounded(wrap.Handle, iPos - new Vector2(half, half), iPos + new Vector2(half, half),
                         Vector2.Zero, Vector2.One, WheelTheme.ToU32(1f, 1f, 1f, (0.85f + 0.15f * h) * ease), 4.5f);
+                    DrawCenteredTruncatedText(dl, reg.Name, pos + new Vector2(0f, 11f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.92f);
+                }
+                else if (hasFaIcon && iconFont != null)
+                {
+                    string glyph = WheelTheme.CodepointToUtf8(reg.FontAwesomeIcon);
+                    Vector2 iPos = pos + new Vector2(0f, -9f * radiusRatio);
+                    using (iconFont.Push())
+                    {
+                        var font = ImGui.GetFont();
+                        float baseSize = ImGui.GetFontSize();
+                        float scaledSize = Math.Clamp(baseSize * effectiveIconScale * (1f + 0.06f * h), 10f, 34f);
+                        float ratio = scaledSize / MathF.Max(1f, baseSize);
+                        Vector2 sz = ImGui.CalcTextSize(glyph) * ratio;
+                        uint faCol = isLocked
+                            ? WheelTheme.ToU32(1f, 1f, 1f, ease)
+                            : WheelTheme.ToU32(regAccent, (0.86f + 0.14f * h) * ease);
+                        dl.AddText(font, scaledSize, iPos - sz * 0.5f, faCol, glyph);
+                    }
                     DrawCenteredTruncatedText(dl, reg.Name, pos + new Vector2(0f, 11f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.92f);
                 }
                 else if (radiusRatio >= 0.50f)

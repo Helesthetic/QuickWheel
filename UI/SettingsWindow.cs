@@ -29,6 +29,27 @@ public sealed class SettingsWindow
     private readonly List<TeleportRegionGroup> _previewAtlasRegions = [];
     private int _previewAtlasSubPage;
     private int _previewAtlasRegionIdx;
+    private int _friendIconEditIdx = -1;
+
+    private static readonly (int Code, string Name)[] FriendIconPresets =
+    [
+        (0xF007, "User"),
+        (0xF004, "Heart"),
+        (0xF015, "Home"),
+        (0xF005, "Star"),
+        (0xF521, "Crown"),
+        (0xF0C0, "Users"),
+        (0xF1AD, "Apartment"),
+        (0xF1B0, "Paw"),
+        (0xF030, "Camera"),
+        (0xF001, "Music"),
+        (0xF06B, "Gift"),
+        (0xF3A5, "Gem"),
+        (0xF0F4, "Coffee"),
+        (0xF0D0, "Magic"),
+        (0xF14E, "Compass"),
+        (0xF02E, "Bookmark"),
+    ];
 
     public bool IsOpen { get; set; }
 
@@ -448,6 +469,7 @@ public sealed class SettingsWindow
                     ease: 1f,
                     outerEase: 1f,
                     invoker: _invoker,
+                    iconFont: _iconFont,
                     radiusOverride: previewOuter);
             }
             else
@@ -525,6 +547,7 @@ public sealed class SettingsWindow
             ImGui.Separator();
             ImGui.Spacing();
 
+            bool openFriendIconPopup = false;
             ImGui.BeginChild("##FriendAtlasEntries", new Vector2(0f, 0f), false);
             if (_config.AtlasFriends.Count == 0)
             {
@@ -538,8 +561,33 @@ public sealed class SettingsWindow
                     var fr = _config.AtlasFriends[i];
                     ImGui.PushID(i);
 
+                    // Per-friend icon picker button
+                    if (fr.GameIconId > 0 && _invoker.TryGetGameIconWrap(fr.GameIconId, out var frIconWrap) && frIconWrap != null)
+                    {
+                        if (ImGui.ImageButton(frIconWrap.Handle, new Vector2(18f, 18f)))
+                        {
+                            _friendIconEditIdx = i;
+                            openFriendIconPopup = true;
+                        }
+                    }
+                    else
+                    {
+                        int faCode = fr.IconCode != 0 ? fr.IconCode : 0xF007;
+                        bool clickedIcon;
+                        using (_iconFont.Push())
+                            clickedIcon = ImGui.Button($"{WheelTheme.CodepointToUtf8(faCode)}##frIconBtn", new Vector2(26f, 0f));
+                        if (clickedIcon)
+                        {
+                            _friendIconEditIdx = i;
+                            openFriendIconPopup = true;
+                        }
+                    }
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Change icon for this friend");
+
+                    ImGui.SameLine(0f, 6f);
                     string lbl = fr.Label;
-                    ImGui.SetNextItemWidth(135f);
+                    ImGui.SetNextItemWidth(125f);
                     if (ImGui.InputText("##frAtlasLbl", ref lbl, 32))
                     {
                         fr.Label = lbl;
@@ -593,8 +641,89 @@ public sealed class SettingsWindow
                 }
             }
             ImGui.EndChild();
+
+            if (openFriendIconPopup)
+                ImGui.OpenPopup("##FriendIconPickerPopup");
+            DrawFriendIconPickerPopup();
         }
         ImGui.EndChild();
+    }
+
+    private void DrawFriendIconPickerPopup()
+    {
+        if (!ImGui.BeginPopup("##FriendIconPickerPopup"))
+            return;
+
+        if (_friendIconEditIdx < 0 || _friendIconEditIdx >= _config.AtlasFriends.Count)
+        {
+            ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+            return;
+        }
+
+        var fr = _config.AtlasFriends[_friendIconEditIdx];
+        ImGui.TextColored(new Vector4(0.98f, 0.56f, 0.72f, 1.00f), $"Icon for {(string.IsNullOrWhiteSpace(fr.Label) ? fr.Name : fr.Label)}");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        const int cols = 4;
+        for (int idx = 0; idx < FriendIconPresets.Length; idx++)
+        {
+            var (code, name) = FriendIconPresets[idx];
+            if (idx % cols != 0)
+                ImGui.SameLine(0f, 6f);
+
+            bool selected = fr.GameIconId == 0 && fr.IconCode == code;
+            if (selected)
+                ImGui.PushStyleColor(ImGuiCol.Button, WheelTheme.ToU32(0.98f, 0.56f, 0.72f, 0.35f));
+
+            bool clicked;
+            using (_iconFont.Push())
+                clicked = ImGui.Button($"{WheelTheme.CodepointToUtf8(code)}##frFa_{idx}", new Vector2(36f, 28f));
+
+            if (selected)
+                ImGui.PopStyleColor();
+
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(name);
+
+            if (clicked)
+            {
+                fr.IconCode = code;
+                fr.GameIconId = 0;
+                _saveConfig();
+                ImGui.CloseCurrentPopup();
+            }
+        }
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+        ImGui.TextColored(WheelTheme.MutedText, "Or FFXIV Game Icon ID (0 = use FontAwesome):");
+        int gid = (int)fr.GameIconId;
+        ImGui.SetNextItemWidth(110f);
+        if (ImGui.InputInt("##frGameIconId", ref gid))
+        {
+            fr.GameIconId = (uint)Math.Clamp(gid, 0, 250000);
+            _saveConfig();
+        }
+        if (fr.GameIconId > 0 && _invoker.TryGetGameIconWrap(fr.GameIconId, out var previewWrap) && previewWrap != null)
+        {
+            ImGui.SameLine();
+            ImGui.Image(previewWrap.Handle, new Vector2(22f, 22f));
+        }
+        if (fr.GameIconId > 0)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Reset"))
+            {
+                fr.GameIconId = 0;
+                if (fr.IconCode == 0) fr.IconCode = 0xF007;
+                _saveConfig();
+            }
+        }
+
+        ImGui.EndPopup();
     }
 
     private void CreateFriendAtlasRing()
@@ -674,6 +803,7 @@ public sealed class SettingsWindow
                     ease: 1f,
                     outerEase: 1f,
                     invoker: _invoker,
+                    iconFont: _iconFont,
                     radiusOverride: previewOuter);
             }
             else
