@@ -3079,6 +3079,27 @@ public sealed class SettingsWindow
                 _saveConfig();
             }
 
+            ImGui.Spacing();
+            bool hoverExec = _config.GamepadHoverAutoExecute;
+            if (ImGui.Checkbox("Hover Stick to Auto-Execute (no A / trigger release needed)", ref hoverExec))
+            {
+                _config.GamepadHoverAutoExecute = hoverExec;
+                _saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Hold your Aim Stick on any slice or Atlas destination until the outer progress arc fills to execute automatically without lifting your thumb to press A.");
+
+            if (_config.GamepadHoverAutoExecute)
+            {
+                int execDelay = _config.GamepadHoverExecuteDelayMs;
+                ImGui.SetNextItemWidth(250f);
+                if (ImGui.SliderInt("Hover Execute Delay##gpExecDelay", ref execDelay, 250, 1000, "%d ms"))
+                {
+                    _config.GamepadHoverExecuteDelayMs = execDelay;
+                    _saveConfig();
+                }
+            }
+
             ImGui.EndDisabled();
 
             ImGui.Spacing();
@@ -3086,13 +3107,19 @@ public sealed class SettingsWindow
             ImGui.Spacing();
 
             ImGui.TextColored(_config.AccentColor, "How to Use on Controller");
-            ImGui.BulletText("Open Wheel: Hold (or press in Toggle mode) your Trigger Combo — wheel spawns centered on screen.");
-            ImGui.BulletText("Select Slice: Tilt your Aim Stick toward any slice, then release Trigger Combo (or press A / Cross).");
-            ImGui.BulletText("Cancel: Return stick to center before releasing, or press B / Circle.");
-            ImGui.BulletText("Switch Rings / Atlas Pages: Press D-Pad Left or D-Pad Right.");
-            ImGui.BulletText("2-Ring Atlas (Teleport / Friends / Gearsets): Aim at Region/Friend/Role, hold 0.36s or press A to enter Outer Ring, aim at destination, release or press A to execute (press B to go back to Inner Ring).");
+            DrawWrappedBullet("Open Wheel: Hold (or press in Toggle mode) your Trigger Combo — wheel spawns centered on screen.");
+            DrawWrappedBullet("Select Slice: Tilt your Aim Stick toward any slice, then release Trigger Combo, press A / Cross, or hold stick if Hover Auto-Execute is enabled.");
+            DrawWrappedBullet("Cancel: Return stick to center before releasing, or press B / Circle.");
+            DrawWrappedBullet("Switch Rings / Atlas Pages: Press D-Pad Left or D-Pad Right.");
+            DrawWrappedBullet("2-Ring Atlas (Teleport / Friends / Gearsets): Aim at Region/Friend/Role, hold 0.36s or press A to enter Outer Ring, aim at destination, then release, press A, or hold stick to execute (press B to go back).");
         }
         ImGui.EndChild();
+    }
+
+    private static void DrawWrappedBullet(string text)
+    {
+        ImGui.Bullet();
+        ImGui.TextWrapped(text);
     }
 
     private void SetHotkey(int vk, bool ctrl, bool alt, bool shift)

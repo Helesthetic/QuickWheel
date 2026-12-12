@@ -22,6 +22,7 @@ public sealed class WheelOverlay
     private bool _isGamepadSession;
     private bool _gamepadAtlasInOuter;
     private float _gamepadAtlasLockTimer;
+    private float _gamepadExecTimer;
     private Vector2 _center;
     private int _currentPageIndex;
     private int _hoveredIndex = -1;
@@ -81,6 +82,7 @@ public sealed class WheelOverlay
         _isGamepadSession = fromGamepad;
         _gamepadAtlasInOuter = false;
         _gamepadAtlasLockTimer = 0f;
+        _gamepadExecTimer = 0f;
 
         if (forcedPageIndex >= 0 && forcedPageIndex < config.Pages.Count)
             _currentPageIndex = forcedPageIndex;
@@ -145,6 +147,7 @@ public sealed class WheelOverlay
         _isGamepadSession = false;
         _gamepadAtlasInOuter = false;
         _gamepadAtlasLockTimer = 0f;
+        _gamepadExecTimer = 0f;
         _hoveredIndex = -1;
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
@@ -288,6 +291,7 @@ public sealed class WheelOverlay
         _isGamepadSession = false;
         _gamepadAtlasInOuter = false;
         _gamepadAtlasLockTimer = 0f;
+        _gamepadExecTimer = 0f;
         _hoveredIndex = -1;
         _prevHoveredIndex = -1;
         _hoverSwitchTimer = 0f;
@@ -416,6 +420,7 @@ public sealed class WheelOverlay
             if (_hoveredIndex != _prevHoveredIndex)
             {
                 _hoverSwitchTimer = 0f;
+                _gamepadExecTimer = 0f;
                 if (_hoveredIndex >= 0)
                     _invoker.GameBridge.PlayUiSound(GameBridge.SoundHoverTick, config.EnableUiSounds);
                 _prevHoveredIndex = _hoveredIndex;
@@ -445,9 +450,40 @@ public sealed class WheelOverlay
                     }
                 }
             }
+            else if (_isGamepadSession &&
+                     config.GamepadHoverAutoExecute &&
+                     _hoverSwitchCooldown <= 0f &&
+                     _hoveredIndex >= 0 &&
+                     _hoveredIndex < page.Slots.Count)
+            {
+                _hoverSwitchTimer = 0f;
+                float delaySec = Math.Clamp(config.GamepadHoverExecuteDelayMs, 250, 1000) / 1000f;
+                _gamepadExecTimer += dt;
+                hoverSwitchProgress = Math.Clamp(_gamepadExecTimer / delaySec, 0f, 1f);
+                if (_gamepadExecTimer >= delaySec)
+                {
+                    var slot = page.Slots[_hoveredIndex];
+                    uint snd = slot.ActionType == WheelActionType.SwitchPage
+                        ? GameBridge.SoundSwitchRing
+                        : GameBridge.SoundConfirm;
+                    _invoker.GameBridge.PlayUiSound(snd, config.EnableUiSounds);
+                    _gamepadExecTimer = 0f;
+
+                    bool shouldClose = _invoker.Execute(slot, config, idx =>
+                    {
+                        SwitchPage(config, idx, playSound: false);
+                        saveConfig();
+                    });
+
+                    if (shouldClose)
+                        Close();
+                    return;
+                }
+            }
             else
             {
                 _hoverSwitchTimer = 0f;
+                _gamepadExecTimer = 0f;
             }
 
             // Capture mouse clicks & scroll wheel over the wheel area
@@ -1061,6 +1097,7 @@ public sealed class WheelOverlay
         float rOuterIn = rMid + AtlasOuterRingGap * resScale;
         float rOuterOut = rOuterIn + AtlasOuterRingWidth * resScale;
         float pendingSwitchProgress = 0f;
+        float outerConfirmProgress = 0f;
         int hoveredMutedRegion = -1;
 
         if (_isOpen)
@@ -1160,6 +1197,7 @@ public sealed class WheelOverlay
 
                         if (_atlasHoveredAethIdx != _atlasPrevHoveredAethIdx)
                         {
+                            _gamepadExecTimer = 0f;
                             if (_atlasHoveredAethIdx >= 0)
                                 _invoker.GameBridge.PlayUiSound(GameBridge.SoundHoverTick, config.EnableUiSounds);
                             _atlasPrevHoveredAethIdx = _atlasHoveredAethIdx;
@@ -1169,6 +1207,23 @@ public sealed class WheelOverlay
                         {
                             ConfirmAndClose(config);
                             return;
+                        }
+
+                        if (config.GamepadHoverAutoExecute && _atlasHoveredAethIdx >= 0)
+                        {
+                            float delaySec = Math.Clamp(config.GamepadHoverExecuteDelayMs, 250, 1000) / 1000f;
+                            _gamepadExecTimer += dt;
+                            outerConfirmProgress = Math.Clamp(_gamepadExecTimer / delaySec, 0f, 1f);
+                            if (_gamepadExecTimer >= delaySec)
+                            {
+                                _gamepadExecTimer = 0f;
+                                ConfirmAndClose(config);
+                                return;
+                            }
+                        }
+                        else
+                        {
+                            _gamepadExecTimer = 0f;
                         }
                     }
                     else
@@ -1513,7 +1568,8 @@ public sealed class WheelOverlay
             pendingSwitchProgress: pendingSwitchProgress,
             hoveredMutedIdx: hoveredMutedRegion,
             accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null,
-            outerRegionIdxOverride: _atlasLockedRegionIdx >= 0 ? _atlasLockedRegionIdx : _atlasFadingRegionIdx);
+            outerRegionIdxOverride: _atlasLockedRegionIdx >= 0 ? _atlasLockedRegionIdx : _atlasFadingRegionIdx,
+            outerConfirmProgress: outerConfirmProgress);
     }
 
     private void SelectAtlasRegion(int regIdx, WheelConfig config, bool reducedMotion)
@@ -1669,7 +1725,8 @@ public sealed class WheelOverlay
         float pendingSwitchProgress = 0f,
         int hoveredMutedIdx = -1,
         Vector4? accentOverride = null,
-        int outerRegionIdxOverride = -2)
+        int outerRegionIdxOverride = -2,
+        float outerConfirmProgress = 0f)
     {
         if (ease <= 0.01f)
             return;
@@ -1756,6 +1813,14 @@ public sealed class WheelOverlay
                     {
                         DrawArcStroke(dl, center, rSliceOut - 1f, a0 + 0.012f, a1 - 0.012f, oSegs,
                             WheelTheme.ToU32(outerAccent, 0.96f * h * oAlpha), 2.8f * radiusRatio);
+                    }
+
+                    // Hover Auto-Execute progress arc on hovered Outer Ring destination
+                    if (isHov && outerConfirmProgress > 0.02f)
+                    {
+                        float pSpan = (a1 - a0) * outerConfirmProgress;
+                        DrawArcStroke(dl, center, rSliceOut + 3.5f * radiusRatio, aMid - pSpan * 0.5f, aMid + pSpan * 0.5f, Math.Max(6, oSegs),
+                            WheelTheme.ToU32(primaryAccent, 0.96f * oAlpha), 3.0f * radiusRatio);
                     }
 
                     float rContent = rOIn + (rSliceOut - rOIn) * 0.50f;

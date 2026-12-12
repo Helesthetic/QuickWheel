@@ -236,6 +236,8 @@ public sealed class WheelConfig : IPluginConfiguration
     public bool GamepadUseLeftStick { get; set; }
     public float GamepadStickDeadzone { get; set; } = 0.30f;
     public bool GamepadInvertY { get; set; }
+    public bool GamepadHoverAutoExecute { get; set; }
+    public int GamepadHoverExecuteDelayMs { get; set; } = 500;
 
     // Behavior
     public bool AllowScrollPageSwitch { get; set; } = true;
@@ -289,6 +291,7 @@ public sealed class WheelConfig : IPluginConfiguration
         HoverAutoSwitchDelayMs = Math.Clamp(HoverAutoSwitchDelayMs, 120, 800);
         AtlasRegionSwitchDelayMs = Math.Clamp(AtlasRegionSwitchDelayMs, 0, 450);
         GamepadStickDeadzone = Math.Clamp(GamepadStickDeadzone, 0.12f, 0.70f);
+        GamepadHoverExecuteDelayMs = Math.Clamp(GamepadHoverExecuteDelayMs, 250, 1000);
 
         if (Pages.Count == 0)
         {
