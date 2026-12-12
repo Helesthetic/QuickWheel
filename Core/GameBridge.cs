@@ -35,7 +35,8 @@ public readonly record struct AetheryteSnapshot(
     bool IsFree,
     AetheryteHouseKind HouseKind,
     byte Ward,
-    byte Plot)
+    byte Plot,
+    bool IsMainCity = false)
 {
     public bool IsHousing => HouseKind != AetheryteHouseKind.None;
     public string TargetKey => $"{AetheryteId}:{SubIndex}";
@@ -372,11 +373,13 @@ public sealed class GameBridge
                 grp.Aetherytes.Add(a);
         }
 
-        // Sort Aetherytes inside each region alphabetically (favorites first)
+        // Sort Aetherytes inside each region: Main City locked at top (12 o'clock), then favorites, then A-Z
         foreach (var grp in regionDict.Values)
         {
             grp.Aetherytes.Sort((a, b) =>
             {
+                int cityCmp = b.IsMainCity.CompareTo(a.IsMainCity);
+                if (cityCmp != 0) return cityCmp;
                 int favCmp = b.IsFavourite.CompareTo(a.IsFavourite);
                 if (favCmp != 0) return favCmp;
                 return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
@@ -556,10 +559,12 @@ public sealed class GameBridge
         string regionName = string.Empty;
         uint regionIconId = 0;
         uint exVersionId = 0;
+        bool isMainCity = false;
 
         if (aethSheet != null && aethSheet.TryGetRow(aetheryteId, out var aethRow))
         {
             placeName = aethRow.PlaceName.ValueNullable?.Name.ExtractText() ?? string.Empty;
+            isMainCity = houseKind == AetheryteHouseKind.None && aethRow.AethernetGroup > 0;
             var aethTerr = aethRow.Territory.ValueNullable;
             if (aethTerr.HasValue)
             {
@@ -623,7 +628,8 @@ public sealed class GameBridge
             isFree,
             houseKind,
             ward,
-            plot);
+            plot,
+            isMainCity);
 
         ulong key = MakeAetheryteKey(aetheryteId, subIndex);
         if (_aetheryteMap.TryAdd(key, snap))

@@ -1569,7 +1569,8 @@ public sealed class WheelOverlay
             hoveredMutedIdx: hoveredMutedRegion,
             accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null,
             outerRegionIdxOverride: _atlasLockedRegionIdx >= 0 ? _atlasLockedRegionIdx : _atlasFadingRegionIdx,
-            outerConfirmProgress: outerConfirmProgress);
+            outerConfirmProgress: outerConfirmProgress,
+            colorByExpansion: page.IsTeleportAtlas && page.AtlasColorByExpansion && !page.UseCustomAccent);
     }
 
     private void SelectAtlasRegion(int regIdx, WheelConfig config, bool reducedMotion)
@@ -1726,7 +1727,8 @@ public sealed class WheelOverlay
         int hoveredMutedIdx = -1,
         Vector4? accentOverride = null,
         int outerRegionIdxOverride = -2,
-        float outerConfirmProgress = 0f)
+        float outerConfirmProgress = 0f,
+        bool colorByExpansion = false)
     {
         if (ease <= 0.01f)
             return;
@@ -1770,7 +1772,13 @@ public sealed class WheelOverlay
             int aCount = activeReg.ItemCount;
             Vector4 outerAccent = activeReg.IsFriendEstateDetail
                 ? friendAccent
-                : (activeReg.IsGearsetRole ? gearsetAccent : aetherAccent);
+                : (activeReg.IsGearsetRole
+                    ? gearsetAccent
+                    : (activeReg.IsHomeAndFavs
+                        ? primaryAccent
+                        : (colorByExpansion
+                            ? WheelTheme.GetExpansionAccent(activeReg.ExVersionId, pal.IsLight, aetherAccent)
+                            : aetherAccent)));
             if (aCount > 0)
             {
                 float rOIn = rOuterIn;
@@ -1912,11 +1920,40 @@ public sealed class WheelOverlay
                         {
                             var aeth = activeReg.Aetherytes[i];
                             string shortName = ShortenOuterAetheryteName(aeth);
-                            DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
                             uint costCol = aeth.GilCost == 0
                                 ? WheelTheme.ToU32(WheelTheme.OnlineDot, 0.92f * oAlpha)
                                 : WheelTheme.ToU32(pal.GilColor, (0.88f + 0.12f * h) * oAlpha);
-                            DrawCenteredTruncatedText(dl, aeth.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
+
+                            bool drawAethIcon = config.ShowIcons && iconFont != null && radiusRatio >= 0.60f;
+                            if (drawAethIcon && iconFont != null)
+                            {
+                                int glyphCode = aeth.HouseKind switch
+                                {
+                                    AetheryteHouseKind.Apartment => 0xF1AD, // Building
+                                    AetheryteHouseKind.PrivateHouse or AetheryteHouseKind.FcHouse or AetheryteHouseKind.SharedHouse => 0xF015, // Home
+                                    _ => aeth.IsMainCity ? 0xF1AD : 0xF3A5, // City Building vs Field Crystal (Gem)
+                                };
+                                string aGlyph = WheelTheme.CodepointToUtf8(glyphCode);
+                                using (iconFont.Push())
+                                {
+                                    var font = ImGui.GetFont();
+                                    float baseSize = ImGui.GetFontSize();
+                                    float scaledSize = Math.Clamp(baseSize * effectiveIconScale * 0.76f, 9f, 22f);
+                                    float ratio = scaledSize / MathF.Max(1f, baseSize);
+                                    Vector2 sz = ImGui.CalcTextSize(aGlyph) * ratio;
+                                    uint aIconCol = isHov
+                                        ? WheelTheme.ToU32(pal.HoverText, oAlpha)
+                                        : WheelTheme.ToU32(outerAccent, 0.94f * oAlpha);
+                                    dl.AddText(font, scaledSize, pos + new Vector2(0f, -15.5f * radiusRatio) - sz * 0.5f, aIconCol, aGlyph);
+                                }
+                                DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -1.0f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.91f);
+                                DrawCenteredTruncatedText(dl, aeth.CostText, pos + new Vector2(0f, 12.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.79f);
+                            }
+                            else
+                            {
+                                DrawCenteredTruncatedText(dl, shortName, pos + new Vector2(0f, -4.5f * radiusRatio), fgCol, maxW, effectiveLabelScale * 0.94f);
+                                DrawCenteredTruncatedText(dl, aeth.CostText, pos + new Vector2(0f, 9.5f * radiusRatio), costCol, maxW * 0.88f, effectiveLabelScale * 0.80f);
+                            }
                         }
                     }
                 }
@@ -1942,17 +1979,23 @@ public sealed class WheelOverlay
                 float a1 = aMid + rStep * 0.5f - rHalfGap;
 
                 Vector4 mutedCol = new(0.46f, 0.50f, 0.58f, 1.00f);
+                bool useExpTint = !isMuted && colorByExpansion && !reg.IsFriendEstateDetail && !reg.IsGearsetRole;
                 Vector4 regAccent = isMuted
                     ? mutedCol
                     : (reg.IsHomeAndFavs
                         ? primaryAccent
                         : (reg.IsFriendEstateDetail
                             ? friendAccent
-                            : (reg.IsGearsetRole ? gearsetAccent : aetherAccent)));
+                            : (reg.IsGearsetRole
+                                ? gearsetAccent
+                                : (colorByExpansion
+                                    ? WheelTheme.GetExpansionAccent(reg.ExVersionId, pal.IsLight, aetherAccent)
+                                    : aetherAccent))));
                 float rIn = rInner + 1.5f * radiusRatio;
                 float rOut = rMid + (isLocked && hoveredAethIdx < 0 ? 3.5f * radiusRatio * h : 0f);
 
-                float wash = pal.HoverWash * h;
+                float baseTint = useExpTint ? (pal.IsLight ? 0.08f : 0.10f) : 0f;
+                float wash = baseTint + pal.HoverWash * h;
                 float fillR = isMuted ? pal.SliceFill.X * 0.85f : (pal.IsLight ? (pal.SliceFill.X * (1f - wash) + regAccent.X * wash) : (pal.SliceFill.X + regAccent.X * wash));
                 float fillG = isMuted ? pal.SliceFill.Y * 0.85f : (pal.IsLight ? (pal.SliceFill.Y * (1f - wash) + regAccent.Y * wash) : (pal.SliceFill.Y + regAccent.Y * wash));
                 float fillB = isMuted ? pal.SliceFill.Z * 0.85f : (pal.IsLight ? (pal.SliceFill.Z * (1f - wash) + regAccent.Z * wash) : (pal.SliceFill.Z + regAccent.Z * wash));
@@ -1966,14 +2009,21 @@ public sealed class WheelOverlay
                 uint borderCol = isMuted
                     ? WheelTheme.ToU32(0.50f, 0.54f, 0.62f, (i == hoveredMutedIdx ? 0.24f : 0.09f) * ease)
                     : (isLocked
-                        ? WheelTheme.ToU32(regAccent, 0.88f * ease)
-                        : WheelTheme.ToU32(pal.Border, ease));
+                        ? WheelTheme.ToU32(regAccent, 0.92f * ease)
+                        : (useExpTint
+                            ? WheelTheme.ToU32(regAccent, 0.44f * ease)
+                            : WheelTheme.ToU32(pal.Border, ease)));
                 DrawAnnularWedgeOutline(dl, center, rIn, rOut, a0, a1, rSegs, borderCol, isLocked ? MathF.Max(1.5f, pal.BorderThickness + 0.35f) : pal.BorderThickness);
 
                 if (h > 0.03f)
                 {
                     DrawArcStroke(dl, center, rOut - 1f, a0 + 0.015f, a1 - 0.015f, rSegs,
                         WheelTheme.ToU32(regAccent, 0.95f * h * ease), 2.5f * radiusRatio);
+                }
+                else if (useExpTint)
+                {
+                    DrawArcStroke(dl, center, rOut - 1f, a0 + 0.018f, a1 - 0.018f, rSegs,
+                        WheelTheme.ToU32(regAccent, 0.46f * ease), 1.6f * radiusRatio);
                 }
 
                 // Subtle dwell progress arc when intentionally holding over another region to switch

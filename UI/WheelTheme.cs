@@ -43,6 +43,21 @@ public static class WheelTheme
     public static readonly Vector4 Danger     = new(0.98f, 0.42f, 0.40f, 1.00f);
     public static readonly Vector4 Warning    = new(1.00f, 0.78f, 0.28f, 1.00f);
 
+    /// <summary>
+    /// Returns the official FFXIV expansion logo accent color for a given ExVersion RowId.
+    /// Automatically adapts contrast for light themes (e.g. Frost Light).
+    /// </summary>
+    public static Vector4 GetExpansionAccent(uint exVersionId, bool isLight, Vector4 fallback) => exVersionId switch
+    {
+        0 => isLight ? new Vector4(0.008f, 0.518f, 0.780f, 1f) : new Vector4(0.180f, 0.769f, 0.902f, 1f), // ARR (2.0): Aetheryte Cyan (#2EC4E6)
+        1 => isLight ? new Vector4(0.145f, 0.388f, 0.922f, 1f) : new Vector4(0.420f, 0.620f, 1.000f, 1f), // Heavensward (3.0): Glacial Blue (#6B9EFF)
+        2 => isLight ? new Vector4(0.863f, 0.149f, 0.149f, 1f) : new Vector4(0.937f, 0.267f, 0.267f, 1f), // Stormblood (4.0): Crimson Red (#EF4444)
+        3 => isLight ? new Vector4(0.494f, 0.133f, 0.808f, 1f) : new Vector4(0.659f, 0.333f, 0.969f, 1f), // Shadowbringers (5.0): Royal Violet (#A855F7)
+        4 => isLight ? new Vector4(0.310f, 0.392f, 0.596f, 1f) : new Vector4(0.796f, 0.835f, 0.961f, 1f), // Endwalker (6.0): Lunar Silver (#CBD5F5)
+        5 => isLight ? new Vector4(0.851f, 0.467f, 0.024f, 1f) : new Vector4(0.961f, 0.620f, 0.043f, 1f), // Dawntrail (7.0): Sunburst Amber (#F59E0B)
+        _ => fallback,
+    };
+
     public static string GetThemeName(WheelThemePreset preset) => preset switch
     {
         WheelThemePreset.ObsidianGlass  => "Obsidian Glass (Default)",

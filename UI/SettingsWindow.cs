@@ -547,7 +547,8 @@ public sealed class SettingsWindow
                     invoker: _invoker,
                     iconFont: _iconFont,
                     radiusOverride: previewOuter,
-                    accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null);
+                    accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null,
+                    colorByExpansion: page.AtlasColorByExpansion && !page.UseCustomAccent);
             }
             else
             {
@@ -883,7 +884,8 @@ public sealed class SettingsWindow
                     invoker: _invoker,
                     iconFont: _iconFont,
                     radiusOverride: previewOuter,
-                    accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null);
+                    accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null,
+                    colorByExpansion: page.AtlasColorByExpansion && !page.UseCustomAccent);
             }
             else
             {
@@ -930,6 +932,15 @@ public sealed class SettingsWindow
                 _previewAtlasSubPage = 0;
                 _saveConfig();
             }
+
+            bool colorByExp = page.AtlasColorByExpansion;
+            if (ImGui.Checkbox("Color regions by FFXIV expansion logo", ref colorByExp))
+            {
+                page.AtlasColorByExpansion = colorByExp;
+                _saveConfig();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Tints each region and its Outer Ring using its FFXIV expansion logo color (ARR Cyan, HW Blue, SB Red, ShB Violet, EW Silver, DT Amber). Disabled automatically if a custom Ring Color is enabled.");
 
             int switchGuard = _config.AtlasRegionSwitchDelayMs;
             ImGui.SetNextItemWidth(220f);
@@ -1113,7 +1124,8 @@ public sealed class SettingsWindow
                     invoker: _invoker,
                     iconFont: _iconFont,
                     radiusOverride: previewOuter,
-                    accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null);
+                    accentOverride: page.UseCustomAccent ? page.CustomAccentColor : null,
+                    colorByExpansion: page.AtlasColorByExpansion && !page.UseCustomAccent);
             }
             else
             {

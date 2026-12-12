@@ -195,6 +195,11 @@ public sealed class WheelPage
     /// </summary>
     public bool AtlasNewestFirst { get; set; } = true;
 
+    /// <summary>
+    /// For Teleport Atlas rings: tint each region and its Outer Ring with its FFXIV expansion logo color.
+    /// </summary>
+    public bool AtlasColorByExpansion { get; set; } = true;
+
     // Optional per-ring custom accent color
     public bool UseCustomAccent { get; set; }
     public Vector4 CustomAccentColor { get; set; } = new(0.95f, 0.74f, 0.30f, 1.00f);
