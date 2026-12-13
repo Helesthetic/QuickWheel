@@ -8,21 +8,22 @@ Launch Dalamud plugins, run slash commands, trigger native FFXIV commands & emot
 
 ## Features
 
-- **Direct Dalamud Plugin & Command Launcher**: Open any installed plugin's Main UI or Config UI, run any registered Dalamud slash command, or fire native FFXIV commands (`/gpose`, `/visor`, `/cpose`, `/sit`, emotes, etc.).
+- **Direct Dalamud Plugin, Command & Visual FFXIV Pickers**: Open any installed plugin's Main UI or Config UI, run any registered Dalamud slash command, fire native FFXIV commands (`/gpose`, `/visor`, `/cpose`, `/sit`), or pick **Emotes, Mounts, Minions, and Fashion Accessories** visually with native icons and an *Unlocked only* filter.
 - **Multi-Action / Studio Combos**: Run multiple plugins or commands sequentially from a single wheel slice (e.g., open your entire GPose studio stack in one flick).
-- **Concentric 2-Ring Teleport Atlas**:
-  - **Inner Ring**: Automatically groups your character's unlocked Aetherytes by official FFXIV Region (`Home & Favs`, `La Noscea`, `The Black Shroud`, `Thanalan`, etc.) — **100% spoiler-free** (only shows regions your character has actually unlocked).
-  - **Outer Ring**: Smoothly expands with all unlocked Aetherytes in that region and their live Gil costs, protected by an **Anti-Swipe Region Guard** & ring hysteresis.
+- **Concentric 2-Ring Teleport Atlas (Expansion-Colored & Spoiler-Free)**:
+  - **Inner Ring**: Automatically groups unlocked Aetherytes by official FFXIV Region tinted with each expansion's official logo color (**ARR** Cyan, **HW** Glacial Blue, **SB** Crimson Red, **ShB** Royal Violet, **EW** Lunar Silver, **DT** Sunburst Amber).
+  - **Outer Ring**: Smoothly expands with **Main Cities pinned at 12 o'clock**, City vs. Crystal icons, live Gil costs, Anti-Swipe Guard, and Auto-Hide Outer Ring.
 - **Dedicated Friend Estate Atlas (2-Ring)**:
-  - **Inner Ring**: Your curated favorite friends from Friend List.
-  - **Outer Ring**: Displays each friend's scanned **Apartments** and **Private Estate** with Gil costs — selecting one automatically triggers Estate Teleportation without manually clicking through the in-game list.
-- **Fast & Ergonomic Input**:
-  - **Hold-to-Open & Release-to-Select** (with center cancel deadzone) or **Toggle** mode.
-  - **Global Hotkey + Per-Ring Dedicated Hotkeys** (supports keyboard combos, `Middle Mouse`, `Mouse 4`, `Mouse 5`).
-  - **Hover Auto-Switch Sub-Rings**, **Mouse Scroll** ring cycling, native **FFXIV Chat Box input detection**, **Disable in Combat / Duty**, and **Per-Ring Disable in GPose**.
-- **Minimalist Dark Glass Customization**:
-  - Supports **Native FFXIV Game Icons**, **FontAwesome icons**, and auto-monograms.
-  - **Standard Dark Glass** & **Mini Compact (Icon-Only)** presets, custom accent colors, icon/label scaling, subtle Flick Guide, optional FFXIV UI sound effects, and **1-click Import / Export** (`QW1:...`).
+  - **Inner Ring**: Curated friends with custom per-friend icons and automatic **Cross-World / Cross-Region Auto-Mute**.
+  - **Outer Ring**: Displays each friend's **Apartments** and **Private Estate** with icons & Gil costs for 1-flick auto-teleport.
+- **Concentric 2-Ring Job / Gearset Atlas**:
+  - **Inner Ring**: Roles (*Tank, Healer, Melee DPS, Phys Ranged, Caster DPS, Crafter, Gatherer*) with native Role Icons.
+  - **Outer Ring**: Your saved FFXIV Gearsets with native Job Icons & `iLvl`.
+- **Keyboard, Mouse & Gamepad / Controller Support**:
+  - **Hold-to-Open** or **Toggle** mode, **Per-Ring Isolated Dedicated Hotkeys**, **Mouse Scroll** cycling, native **FFXIV Chat Box detection**, **Disable in Combat / Duty**, and **Per-Ring Disable in GPose**.
+  - **Controller Tab**: Dual-backend **XInput + DirectInput** support with Live Stick Tester, configurable Trigger Combos, Deadzone, Invert Y, and optional **Hover Stick to Auto-Execute** (with outer progress arc).
+- **6 Wheel Themes, Custom Colors & 2K/4K Auto-Scale**:
+  - **Obsidian Glass**, **FFXIV Hydaelyn**, **Solution Nine**, **Frost Light**, **Sakura Plum**, **Stealth Outline**, **Custom Theme**, **Per-Ring Accent Colors**, seamless anti-aliased slices, silky fade-in/out, **2K/4K & DPI Auto-Scaling**, and **1-click Import / Export** (`QW1:...`).
 
 ---
 

@@ -2092,19 +2092,30 @@ public sealed class WheelOverlay
         dl.AddCircleFilled(center, rHub, WheelTheme.ToU32(pal.HubFill, Math.Clamp(bgAlpha * pal.HubAlphaMul + 0.07f, 0f, 0.96f)), 48);
         dl.AddCircle(center, rHub, WheelTheme.ToU32(pal.Border, 1.25f * ease), 48, MathF.Max(1.1f, pal.BorderThickness));
 
-        // 5. Subtle Flick Guide
-        if (config.ShowFlickGuide && pointerPos.HasValue && lockedRegionIdx >= 0)
+        // 5. Subtle Flick Guide (matches active region / expansion / friend / gearset accent)
+        if (config.ShowFlickGuide && pointerPos.HasValue && lockedRegionIdx >= 0 && lockedRegionIdx < regCount)
         {
             Vector2 delta = pointerPos.Value - center;
             float dist = delta.Length();
             if (dist > rHub + 4f)
             {
+                var guideReg = regions[lockedRegionIdx];
+                Vector4 guideAccent = guideReg.IsFriendEstateDetail
+                    ? friendAccent
+                    : (guideReg.IsGearsetRole
+                        ? gearsetAccent
+                        : (guideReg.IsHomeAndFavs
+                            ? primaryAccent
+                            : (colorByExpansion
+                                ? WheelTheme.GetExpansionAccent(guideReg.ExVersionId, pal.IsLight, aetherAccent)
+                                : aetherAccent)));
+
                 Vector2 dir = delta / dist;
                 Vector2 lineStart = center + dir * (rHub + 2f);
                 float maxGuide = hoveredAethIdx >= 0 ? rOuterOutFull + 24f * radiusRatio : rMid + 14f * radiusRatio;
                 Vector2 lineEnd = center + dir * MathF.Min(dist, maxGuide);
-                dl.AddLine(lineStart, lineEnd, WheelTheme.ToU32(aetherAccent, 0.34f * ease), 1.4f);
-                dl.AddCircleFilled(lineEnd, 3.0f * radiusRatio, WheelTheme.ToU32(aetherAccent, 0.84f * ease), 12);
+                dl.AddLine(lineStart, lineEnd, WheelTheme.ToU32(guideAccent, 0.36f * ease), 1.4f);
+                dl.AddCircleFilled(lineEnd, 3.0f * radiusRatio, WheelTheme.ToU32(guideAccent, 0.86f * ease), 12);
             }
         }
 

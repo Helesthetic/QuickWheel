@@ -128,7 +128,9 @@ public sealed class GameBridge
     private readonly List<TeleportRegionGroup> _gearsetRoleGroups = [];
     private readonly List<FriendSnapshot> _sortedFriends = [];
     private readonly Dictionary<CollectibleKind, List<CollectibleSnapshot>> _collectibleRawCache = [];
+    private readonly Dictionary<(CollectibleKind Kind, bool UnlockedOnly), (DateTime Utc, List<CollectibleSnapshot> Items)> _collectibleFilteredCache = [];
     private DateTime _lastAetheryteRefreshUtc = DateTime.MinValue;
+    private DateTime _lastGearsetRefreshUtc = DateTime.MinValue;
 
     public GameBridge(
         IDalamudPluginInterface pluginInterface,
@@ -962,13 +964,22 @@ public sealed class GameBridge
 
     /// <summary>
     /// Reads the player's saved FFXIV Gearsets from RaptureGearsetModule and groups them by Role
-    /// (Tank, Healer, Melee, Phys Ranged, Magic Ranged, Crafter, Gatherer).
+    /// (Tank, Healer, Melee, Phys Ranged, Magic Ranged, Crafter, Gatherer). Cached for 1s to avoid per-frame allocations.
     /// </summary>
-    public IReadOnlyList<TeleportRegionGroup> GetGearsetRoleGroups()
+    public IReadOnlyList<TeleportRegionGroup> GetGearsetRoleGroups(bool forceRefresh = false)
     {
-        _gearsetRoleGroups.Clear();
         if (!_clientState.IsLoggedIn)
+        {
+            _gearsetRoleGroups.Clear();
             return _gearsetRoleGroups;
+        }
+
+        var now = DateTime.UtcNow;
+        if (!forceRefresh && _gearsetRoleGroups.Count > 0 && (now - _lastGearsetRefreshUtc).TotalSeconds < 1.0)
+            return _gearsetRoleGroups;
+
+        _lastGearsetRefreshUtc = now;
+        _gearsetRoleGroups.Clear();
 
         var rawGearsets = new List<GearsetSnapshot>(24);
         try
@@ -1137,9 +1148,9 @@ public sealed class GameBridge
 
     /// <summary>
     /// Lazy-loaded visual picker catalog for Emotes, Mounts, Minions, and Fashion Accessories
-    /// with live unlock filtering via FFXIV UIState.
+    /// with live unlock filtering via FFXIV UIState (cached for 2s to eliminate per-frame allocations).
     /// </summary>
-    public IReadOnlyList<CollectibleSnapshot> GetCollectibles(CollectibleKind kind, bool unlockedOnly)
+    public IReadOnlyList<CollectibleSnapshot> GetCollectibles(CollectibleKind kind, bool unlockedOnly, bool forceRefresh = false)
     {
         if (!_collectibleRawCache.TryGetValue(kind, out var raw))
         {
@@ -1150,6 +1161,11 @@ public sealed class GameBridge
         if (!_clientState.IsLoggedIn)
             return raw;
 
+        var key = (kind, unlockedOnly);
+        var now = DateTime.UtcNow;
+        if (!forceRefresh && _collectibleFilteredCache.TryGetValue(key, out var cached) && (now - cached.Utc).TotalSeconds < 2.0)
+            return cached.Items;
+
         var result = new List<CollectibleSnapshot>(raw.Count);
         foreach (var item in raw)
         {
@@ -1159,6 +1175,7 @@ public sealed class GameBridge
             result.Add(item with { IsUnlocked = unlocked });
         }
 
+        _collectibleFilteredCache[key] = (now, result);
         return result;
     }
 
